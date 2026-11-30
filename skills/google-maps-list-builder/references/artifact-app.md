@@ -14,6 +14,9 @@ treg's pass-through prices and no API key is ever in the page.
 display name. A treg server configured only in Claude Code (`claude mcp add`) does not count: the browser page
 cannot see Claude Code's MCP servers. The first Run asks you once to allow the page to use treg.
 
+For the agent: check for the connector before publishing, and if it is missing give the person the steps above
+and wait for them to confirm. Creating a connector is the person's own account change; never create it for them.
+
 | Mode | treg endpoint | Price | What one call returns |
 |---|---|---|---|
 | City (default) | `crawl4ai.google.serp.maps` | ~$0.00023 | up to 100 businesses for "query" in a free-text location |

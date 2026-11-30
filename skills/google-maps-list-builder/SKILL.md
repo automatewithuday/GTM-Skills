@@ -15,9 +15,10 @@ Give it a business type and a place, anywhere in the world, and get a deduplicat
 business on Google Maps: name, category, address, phone, website, `company_domain`, rating, review count,
 coordinates. Two ways to run it:
 
-- **Web app** (Claude Artifact): pick country → area, press Run, download the CSV. No install. Uses your own
-  treg connector for the Maps calls, about $0.0002 per search. See `references/artifact-app.md`.
-- **Local CLI** (Node + RapidAPI Maps Data): same geography, runs on your machine. See `references/core-files.md`.
+- **Local CLI** (Node + RapidAPI Maps Data), the default: runs on your machine, writes a CSV. See
+  `references/core-files.md`.
+- **Web app** (Claude Artifact), optional: pick country → area, press Run, download the CSV. No install, but it
+  needs a claude.ai connector named `treg` (one-time setup, see below). See `references/artifact-app.md`.
 
 Both share one place database: `data/cities.csv`, 34,000 GeoNames places with 15,000+ people in 244 countries,
 including neighbourhood-level rows (Harlem, Astoria, Navi Mumbai, Brent). That is what lets "dentists in New
@@ -42,7 +43,9 @@ Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does
 - Place and country: "New York, US", "Pune, IN", "Manchester, GB". Country is ISO-2.
 - Coverage: *thorough* (default, one search per place, ≤100 rows each) or *exhaustive* (grid mode: tiles the
   city at zoom 14, 100 rows per tile; use for dense categories like restaurants, salons, cafés).
-- Which runner: web app if they are in claude.ai with treg; CLI if they have a RapidAPI key or want files locally.
+- Which runner: the CLI unless they ask for the web app. The web app needs a claude.ai custom connector named
+  `treg`; if they want it and don't have one, walk them through creating it (steps under *Web app*) before
+  publishing the page.
 
 **What to do:**
 
@@ -66,10 +69,18 @@ real ICP (chains, hospitals, closed practices). Before paying for enrichment, sa
 need no corrections, then apply the prompt to the rest. Owner-finding and email waterfall cost $0.10–$0.30 per
 contact; on 4,000 businesses that is $400–$1,200, and qualifying first saves 50–80% of it.
 
-## Web app
+## Web app (optional)
 
 `assets/maps-list-builder.html` + `data/cities.csv`, published as a Claude Artifact with the `mcp` (treg) and
 `downloads` capabilities. Ask Claude to publish it; the exact publish call is in `references/artifact-app.md`.
+
+**treg connector, one-time, per person.** The page calls Google Maps through a claude.ai connector that must be
+named exactly `treg`. A treg server added to Claude Code (`claude mcp add`) is not visible to a browser page.
+Agent: before publishing, ask whether a connector named `treg` exists in claude.ai → Settings → Connectors. If
+not, give these steps and wait: *Settings → Connectors → Add custom connector → Name: `treg` → URL:
+`https://treg.to/mcp/` → Add → sign in to treg when prompted.* Then publish, open the page, and the first Run
+asks once to allow the page to use treg. Without the connector the page loads, shows an "add treg" notice, and
+nothing else works.
 
 What the page does: country and area pickers backed by `data/cities.csv`; a checklist of the places it will
 sweep; free-text extra locations (postcodes work: "411015, IN", "CR0, GB"); City / Grid mode; live cost estimate
