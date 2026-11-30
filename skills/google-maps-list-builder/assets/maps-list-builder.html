@@ -134,10 +134,13 @@ tr.example td { color: var(--muted); }
     <div class="filters">
       <label><input type="checkbox" id="fWeb"> has website</label>
       <label><input type="checkbox" id="fPhone"> has phone</label>
-      <label>min rating <input type="number" id="fRating" min="0" max="5" step="0.5" value="0" style="width:70px"></label>
+      <label>rating <input type="number" id="fRating" min="0" max="5" step="0.1" placeholder="min" style="width:64px"> to <input type="number" id="fRatingMax" min="0" max="5" step="0.1" placeholder="max" style="width:64px"></label>
+      <label>min reviews <input type="number" id="fReviews" min="0" step="1" placeholder="0" style="width:70px"></label>
+      <label><select id="fRated" style="width:auto"><option value="any">rated or not</option><option value="rated">rated only</option><option value="unrated">unrated only</option></select></label>
       <label>category contains <input type="text" id="fCat" placeholder="dentist"></label>
       <button class="ghost" id="download" style="margin-left:auto">Download CSV</button>
     </div>
+    <p class="hint" style="margin:-4px 0 10px">Filters apply to the table and the CSV. A rating bound drops unrated listings unless you pick "unrated only".</p>
     <div class="tablewrap"><table>
       <thead><tr><th>Name</th><th>Category</th><th>Address</th><th>Phone</th><th>Website</th><th>Rating</th><th>Reviews</th><th>From</th></tr></thead>
       <tbody id="rows"></tbody>
@@ -212,6 +215,23 @@ function normalizeRow(row, mode, from) {
     lat: row.latitude != null ? row.latitude : '', lng: row.longitude != null ? row.longitude : '', search_location: from,
     maps_url: mode === 'grid' ? (placeId ? 'https://www.google.com/maps/place/?q=place_id:' + placeId : '') : (row.url || '')
   };
+}
+// Post-fetch filters (Apify-style exclusions). Rating bounds apply to rated rows; an unrated row fails a bound unless rated === 'unrated'.
+function applyFilters(records, f) {
+  var cat = (f.category || '').toLowerCase();
+  return records.filter(function (r) {
+    var rated = r.rating !== '' && r.rating != null && !isNaN(+r.rating);
+    if (f.rated === 'rated' && !rated) return false;
+    if (f.rated === 'unrated' && rated) return false;
+    if ((f.minRating || f.maxRating) && !rated) return f.rated === 'unrated';
+    if (f.minRating && +r.rating < f.minRating) return false;
+    if (f.maxRating && +r.rating > f.maxRating) return false;
+    if (f.minReviews && !(+r.reviews_count >= f.minReviews)) return false;
+    if (f.hasWebsite && !r.website) return false;
+    if (f.hasPhone && !r.phone) return false;
+    if (cat && String(r.category || '').toLowerCase().indexOf(cat) < 0) return false;
+    return true;
+  });
 }
 function dedup(records) { var seen = {}; return records.filter(function (r) { var k = r.place_id || (r.name + '|' + r.address); if (seen[k]) return false; seen[k] = 1; return true; }); }
 var CSV_HEADERS = ['place_id', 'name', 'category', 'address', 'phone', 'website', 'company_domain', 'rating', 'reviews_count', 'lat', 'lng', 'search_location', 'maps_url'];
@@ -352,8 +372,11 @@ function toCSV(records) { return [CSV_HEADERS.join(',')].concat(records.map(func
 
   // ---- results
   function filtered() {
-    var src = exampleMode ? EXAMPLES : unique, web = $('fWeb').checked, ph = $('fPhone').checked, mr = +$('fRating').value || 0, cat = $('fCat').value.trim().toLowerCase();
-    return src.filter(function (r) { return (!web || r.website) && (!ph || r.phone) && (!mr || +r.rating >= mr) && (!cat || String(r.category).toLowerCase().indexOf(cat) >= 0); });
+    return applyFilters(exampleMode ? EXAMPLES : unique, {
+      hasWebsite: $('fWeb').checked, hasPhone: $('fPhone').checked,
+      minRating: +$('fRating').value || 0, maxRating: +$('fRatingMax').value || 0, minReviews: +$('fReviews').value || 0,
+      rated: $('fRated').value, category: $('fCat').value.trim()
+    });
   }
   function render() {
     var list = filtered();
@@ -384,7 +407,7 @@ function toCSV(records) { return [CSV_HEADERS.join(',')].concat(records.map(func
   $('places').addEventListener('change', updateEstimate);
   $('all').onclick = function (e) { e.preventDefault(); document.querySelectorAll('#places input').forEach(function (i) { i.checked = true; }); updateEstimate(); };
   $('none').onclick = function (e) { e.preventDefault(); document.querySelectorAll('#places input').forEach(function (i) { i.checked = false; }); updateEstimate(); };
-  ['fWeb', 'fPhone', 'fRating', 'fCat'].forEach(function (id) { $(id).addEventListener('input', render); });
+  ['fWeb', 'fPhone', 'fRating', 'fRatingMax', 'fReviews', 'fRated', 'fCat'].forEach(function (id) { $(id).addEventListener('input', render); });
   $('run').onclick = run; $('stop').onclick = function () { running = false; if (abort) abort.abort(); };
   $('download').onclick = download;
 

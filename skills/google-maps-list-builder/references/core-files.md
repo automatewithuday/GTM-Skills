@@ -269,6 +269,15 @@ OPTIONS
   --dry-run           Print the locations, call count and cost; make no API calls
   --output=PATH       CSV path (default ./output/results.csv)
 
+FILTERS (applied after the fetch, before the CSV; they cost nothing)
+  --min-rating=N      Keep listings rated N or higher     (unrated listings are dropped by any rating bound)
+  --max-rating=N      Keep listings rated N or lower      e.g. --max-rating=3.9 for under-4-star targets
+  --min-reviews=N     Keep listings with at least N reviews
+  --rated=only|unrated  Keep only rated, or only unrated (new / no reviews yet) listings
+  --has-website       Keep listings with a website
+  --has-phone         Keep listings with a phone number
+  --category=TEXT     Keep listings whose category contains TEXT (case-insensitive)
+
 ENV
   TREG_TOKEN          https://treg.to/app  ($1 free credit; then prepaid, provider prices, 0% markup)
 `;
@@ -276,6 +285,25 @@ ENV
 const arg = (args: string[], k: string) => { const m = args.find(a => a.startsWith(k + '=')); return m ? m.slice(k.length + 1) : undefined; };
 const splitCC = (s: string) => { const [name, cc] = s.split(',').map(x => x.trim()); return { name, cc: (cc || 'us').toLowerCase() }; };
 const dedup = (ps: Place[]) => { const seen = new Set<string>(); return ps.filter(p => { const k = p.place_id || p.name + '|' + p.address; if (seen.has(k)) return false; seen.add(k); return true; }); };
+
+interface Filters { minRating?: number; maxRating?: number; minReviews?: number; rated?: string; hasWebsite?: boolean; hasPhone?: boolean; category?: string }
+/** Post-fetch exclusions. Rating bounds apply to rated rows; an unrated row fails a bound unless --rated=unrated. */
+function applyFilters(ps: Place[], f: Filters): Place[] {
+  const cat = (f.category || '').toLowerCase();
+  return ps.filter(r => {
+    const rated = r.rating != null && !Number.isNaN(+r.rating);
+    if (f.rated === 'only' && !rated) return false;
+    if (f.rated === 'unrated' && rated) return false;
+    if ((f.minRating || f.maxRating) && !rated) return f.rated === 'unrated';
+    if (f.minRating && +r.rating! < f.minRating) return false;
+    if (f.maxRating && +r.rating! > f.maxRating) return false;
+    if (f.minReviews && !((r.reviews_count ?? 0) >= f.minReviews)) return false;
+    if (f.hasWebsite && !r.website) return false;
+    if (f.hasPhone && !r.phone) return false;
+    if (cat && !(r.category || '').toLowerCase().includes(cat)) return false;
+    return true;
+  });
+}
 
 async function main() {
   const args = process.argv.slice(2);
@@ -285,6 +313,10 @@ async function main() {
   const minPop = +(arg(args, '--min-pop') || 15000), limit = +(arg(args, '--limit') || 100);
   const radiusKm = +(arg(args, '--radius-km') || 10), output = arg(args, '--output') || './output/results.csv';
   const maxCost = +(arg(args, '--max-cost') || 0.01), dryRun = args.includes('--dry-run');
+  const filters: Filters = {
+    minRating: +(arg(args, '--min-rating') || 0), maxRating: +(arg(args, '--max-rating') || 0), minReviews: +(arg(args, '--min-reviews') || 0),
+    rated: arg(args, '--rated'), hasWebsite: args.includes('--has-website'), hasPhone: args.includes('--has-phone'), category: arg(args, '--category'),
+  };
   if (!query || !(area || grid || region || cities)) { console.log(USAGE); process.exit(1); }
 
   // Build the job list: either text locations (city mode) or tiles (grid mode).
@@ -327,8 +359,9 @@ async function main() {
     } catch (err: any) { console.log(`ERROR ${err.message}`); }
   }
   const unique = dedup(all);
-  await exportCSV(unique, output);
-  console.log(`\n${all.length} rows, ${unique.length} unique -> ${output}`);
+  const kept = applyFilters(unique, filters);
+  await exportCSV(kept, output);
+  console.log(`\n${all.length} rows, ${unique.length} unique, ${kept.length} after filters -> ${output}`);
   console.log(`${full} saturated ${grid ? 'tiles' : 'places'} · spent $${client.spentUsd.toFixed(4)} · ${((Date.now() - start) / 1000).toFixed(0)}s`);
 }
 

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const html = readFileSync(join(root, 'assets/maps-list-builder.html'), 'utf8');
 const src = html.match(/<script id="lib">([\s\S]*?)<\/script>/)[1];
-const lib = new Function(src + '; return { parseCSV, resolveArea, gridTiles, normalizeRow, dedup, toCSV, domainOf, extractRows, placeLabel };')();
+const lib = new Function(src + '; return { parseCSV, resolveArea, gridTiles, normalizeRow, dedup, toCSV, domainOf, extractRows, placeLabel, applyFilters };')();
 
 const geo = lib.parseCSV(readFileSync(join(root, 'data/cities.csv'), 'utf8'));
 assert.ok(geo.length > 30000, 'cities.csv loads');
@@ -35,4 +35,17 @@ assert.equal(lib.extractRows({ body: { rows: [c4] } }, 'city').length, 1);
 assert.equal(lib.extractRows(JSON.stringify({ body: { tasks: [{ result: [{ items: [d4] }] }] } }), 'grid').length, 1);
 assert.ok(lib.toCSV([a]).split('\n')[1].includes('"https://www.example.co.uk/?utm=1"') === false, 'no needless quoting');
 assert.ok(lib.toCSV([{ ...a, name: 'Smith, Jones' }]).includes('"Smith, Jones"'), 'comma is quoted');
+const rows = [
+  { name: 'good', rating: 4.6, reviews_count: 120, website: 'https://a.com', phone: '1', category: 'Dentist' },
+  { name: 'weak', rating: 3.2, reviews_count: 8, website: '', phone: '1', category: 'Dentist' },
+  { name: 'new', rating: '', reviews_count: '', website: 'https://c.com', phone: '', category: 'Dental clinic' },
+];
+const kept = (f) => lib.applyFilters(rows, f).map(r => r.name).join(',');
+assert.equal(kept({}), 'good,weak,new');
+assert.equal(kept({ minRating: 4 }), 'good', 'min rating drops weak and unrated');
+assert.equal(kept({ maxRating: 4, hasWebsite: false }), 'weak', 'under 4 stars: weak only, unrated dropped');
+assert.equal(kept({ maxRating: 4, rated: 'unrated' }), 'new', 'unrated only wins over rating bound');
+assert.equal(kept({ hasWebsite: true, minReviews: 50 }), 'good');
+assert.equal(kept({ rated: 'unrated' }), 'new');
+assert.equal(kept({ category: 'clinic' }), 'new');
 console.log('check-page: ok');

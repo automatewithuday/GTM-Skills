@@ -99,6 +99,12 @@ Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does
 - Place and country: "New York, US", "Pune, IN", "Manchester, GB". Country is ISO-2.
 - Coverage: *thorough* (default, one search per place, ≤100 rows each) or *exhaustive* (grid mode: tiles the
   city at zoom 14, 100 rows per tile; use for dense categories like restaurants, salons, cafés).
+- Exclusions, if any: rating floor or ceiling, minimum reviews, rated or unrated only, website or phone
+  required, category must contain a word. These map to CLI flags (`--min-rating`, `--max-rating`,
+  `--min-reviews`, `--rated=only|unrated`, `--has-website`, `--has-phone`, `--category`) and to the web app's
+  filter row. "Under 4 stars with a website" is `--max-rating=3.9 --has-website`; "new places with no reviews
+  yet" is `--rated=unrated`. Filters run after the fetch and cost nothing. Any rating bound drops unrated
+  listings, so say so when the person asks for a rating range.
 - Which runner: the CLI unless they ask for the web app. The web app needs a claude.ai custom connector named
   `treg`; if they want it and don't have one, walk them through creating it (steps under *Web app*) before
   publishing the page.
@@ -140,8 +146,8 @@ nothing else works.
 
 What the page does: country and area pickers backed by `data/cities.csv`; a checklist of the places it will
 sweep; free-text extra locations (postcodes work: "411015, IN", "CR0, GB"); City / Grid mode; live cost estimate
-and per-call spend cap; progress log; filters (has website, has phone, min rating, category contains); CSV
-download with `company_domain`. No API keys anywhere: calls go through the viewer's treg connector, which must
+and per-call spend cap; progress log; filters (has website, has phone, rating range, min reviews, rated or
+unrated only, category contains), applied to the table and the CSV; CSV download with `company_domain`. No API keys anywhere: calls go through the viewer's treg connector, which must
 exist in claude.ai as a custom connector named `treg` (URL `https://treg.to/mcp/`, then sign in). A treg server
 added only to Claude Code is not visible to a browser page.
 
@@ -190,6 +196,12 @@ npm run scrape -- --query="restaurant" --grid="Pune, IN" --radius-km=10
 
 # See the location list, call count and cost first, no API calls
 npm run scrape -- --query="dentist" --area="New York, US" --dry-run
+
+# Exclude weak listings: rated 4.0+ with 20+ reviews and a website (filters are free, applied after the fetch)
+npm run scrape -- --query="dentist" --area="New York, US" --min-rating=4 --min-reviews=20 --has-website
+
+# The opposite segment: under 4 stars, website present (a pitch for reputation or marketing services)
+npm run scrape -- --query="dentist" --area="New York, US" --max-rating=3.9 --has-website
 ```
 
 Output: `./output/results.csv` (or `--output=PATH`) with
