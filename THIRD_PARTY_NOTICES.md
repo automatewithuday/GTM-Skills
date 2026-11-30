@@ -27,3 +27,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## GeoNames
+
+`skills/google-maps-list-builder/data/cities.csv` is derived from the [GeoNames](https://www.geonames.org/)
+gazetteer (`cities15000`, `admin1CodesASCII`, `countryInfo`), licensed under
+[Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). Rebuild it with
+`skills/google-maps-list-builder/scripts/build_geo_db.py`.

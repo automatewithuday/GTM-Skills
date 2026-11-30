@@ -93,7 +93,7 @@ The full cold outbound stack, in the order you'd run it. New to cold email? Star
 | [`prospeo-full-export`](skills/prospeo-full-export/SKILL.md) | title-first lead search export (paginated, 25K+) |
 | [`prospeo-search-api`](skills/prospeo-search-api/SKILL.md) | Prospeo filter and API reference |
 | [`blitz-list-builder`](skills/blitz-list-builder/SKILL.md) | domain-first contact discovery |
-| [`google-maps-list-builder`](skills/google-maps-list-builder/SKILL.md) | scrape Google Maps for local SMB lists |
+| [`google-maps-list-builder`](skills/google-maps-list-builder/SKILL.md) | scrape Google Maps for local SMB lists, any country, as a CSV or a web app |
 | [`email-waterfall`](skills/email-waterfall/SKILL.md) | fill missing emails provider by provider (GetLeads → LeadMagic → Prospeo → FullEnrich), verify, stop at the first verified hit; never guesses patterns |
 | [`disco-like`](skills/disco-like/SKILL.md) | lookalike company discovery (seed domains or ICP text) |
 | [`competitor-engagers`](skills/competitor-engagers/SKILL.md) | find people engaging with competitor LinkedIn posts |

@@ -1,0 +1,404 @@
+<title>Maps List Builder</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a control rail on the left (the search you are composing), a ledger on the right (what Google Maps returned). */
+:root {
+  --bg: #f4f6f3; --panel: #ffffff; --fg: #18211d; --muted: #5d6b63; --line: #d7ded9;
+  --accent: #0b6e59; --accent-ink: #ffffff; --soft: #e3f0ea; --warn: #9a5b00; --warn-bg: #fdf1dc; --bad: #a3322a; --bad-bg: #fbe7e4;
+  --display: 'Sora', 'Segoe UI', system-ui, sans-serif;
+  --body: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121715; --panel: #1b2320; --fg: #e8ede9; --muted: #9aa8a0; --line: #2d3a34;
+  --accent: #4fc3a1; --accent-ink: #0d1613; --soft: #1f3a31; --warn: #f0b860; --warn-bg: #3a2c12; --bad: #f08c82; --bad-bg: #3c1f1c; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121715; --panel: #1b2320; --fg: #e8ede9; --muted: #9aa8a0; --line: #2d3a34;
+  --accent: #4fc3a1; --accent-ink: #0d1613; --soft: #1f3a31; --warn: #f0b860; --warn-bg: #3a2c12; --bad: #f08c82; --bad-bg: #3c1f1c; color-scheme: dark }
+
+body { background: var(--bg); color: var(--fg); font-family: var(--body); font-size: 14px; line-height: 1.45;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 0 32px; }
+h1 { font-family: var(--display); font-size: 22px; margin: 0; text-wrap: balance; }
+h2 { font-family: var(--display); font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; padding: 18px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+header p { margin: 0; color: var(--muted); }
+.wrap { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 860px) { .wrap { grid-template-columns: 1fr; } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.rail { display: grid; gap: 16px; }
+label { display: grid; gap: 4px; font-weight: 500; }
+label small, .hint { color: var(--muted); font-weight: 400; }
+input, select, textarea, button { font: inherit; color: inherit; }
+input, select, textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+textarea { min-height: 64px; font-family: var(--mono); font-size: 12.5px; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { flex: 1; padding: 7px; background: var(--bg); border: 0; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+button.primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 6px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
+button.ghost { background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 9px 14px; cursor: pointer; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.places { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; background: var(--bg); display: grid; gap: 2px; }
+.places label { display: flex; gap: 8px; align-items: center; font-weight: 400; padding: 2px 0; }
+.places input { width: auto; }
+.places .pop { margin-left: auto; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.estimate { font-family: var(--mono); font-size: 12.5px; background: var(--soft); border-radius: 6px; padding: 8px 10px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.notice { border-radius: 6px; padding: 10px 12px; }
+.notice.warn { background: var(--warn-bg); color: var(--warn); }
+.notice.bad { background: var(--bad-bg); color: var(--bad); }
+.notice.ok { background: var(--soft); }
+.progress { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
+.stats { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--mono); font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
+.stats b { color: var(--fg); font-weight: 500; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.filters label { display: flex; gap: 6px; align-items: center; font-weight: 400; }
+.filters input[type="text"], .filters input[type="number"] { width: 140px; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--mono); font-size: 11.5px; font-weight: 500; color: var(--muted); letter-spacing: .03em; white-space: nowrap; }
+td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+td a { color: var(--accent); }
+tr.example td { color: var(--muted); }
+.chip { display: inline-block; font-family: var(--mono); font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--soft); }
+.chip.sat { background: var(--warn-bg); color: var(--warn); }
+.log { font-family: var(--mono); font-size: 12px; color: var(--muted); max-height: 120px; overflow: auto; white-space: pre-wrap; }
+@media (prefers-reduced-motion: reduce) { .progress > div { transition: none; } }
+</style>
+
+<header>
+  <div><h1>Maps List Builder</h1><p>Local business lists from Google Maps, any country. Pick an area, run, download the CSV.</p></div>
+  <p id="connector" class="hint">Checking connectors…</p>
+</header>
+
+<div class="wrap">
+  <div class="rail">
+    <section class="panel">
+      <h2>What</h2>
+      <label>Business type <input id="query" placeholder="dentist, roofing contractor, pizza restaurant" autocomplete="off"></label>
+    </section>
+
+    <section class="panel">
+      <h2>Where</h2>
+      <div class="row">
+        <label>Country <select id="country"></select></label>
+        <label>Area <small>city or town</small><input id="area" placeholder="New York" autocomplete="off"></label>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <label>Region <small>whole state/province</small><select id="region"><option value="">— none —</option></select></label>
+        <label>Min population <input id="minpop" type="number" value="15000" min="0" step="5000"></label>
+      </div>
+      <div style="margin:12px 0 6px;display:flex;justify-content:space-between;align-items:baseline">
+        <strong>Places to sweep <span id="placecount" class="chip">0</span></strong>
+        <span class="hint"><a href="#" id="all">all</a> · <a href="#" id="none">none</a></span>
+      </div>
+      <div id="places" class="places"><span class="hint">Type an area or choose a region.</span></div>
+      <label style="margin-top:10px">Extra locations <small>one per line, as you would type in Google Maps</small>
+        <textarea id="extra" placeholder="411015, IN&#10;Croydon, London"></textarea></label>
+    </section>
+
+    <section class="panel">
+      <h2>How</h2>
+      <div class="seg" role="group" aria-label="Coverage mode">
+        <button id="modeCity" aria-pressed="true">City mode</button>
+        <button id="modeGrid" aria-pressed="false">Grid mode</button>
+      </div>
+      <p class="hint" id="modehint" style="margin:8px 0 10px">One text search per place, up to 100 rows each. Thorough and cheap.</p>
+      <div class="row" id="cityopts">
+        <label>Rows per place <select id="limit"><option>20</option><option>50</option><option selected>100</option></select></label>
+        <label>Cap per call (USD) <input id="cap" type="number" value="0.01" step="0.005" min="0.001"></label>
+      </div>
+      <div class="row" id="gridopts" hidden>
+        <label>Radius from centre (km) <input id="radius" type="number" value="10" min="1" max="60"></label>
+        <label>Cap per call (USD) <input id="capg" type="number" value="0.01" step="0.005" min="0.001"></label>
+      </div>
+      <div class="estimate" id="estimate" style="margin-top:12px">0 calls · ≈ $0.00</div>
+      <div class="actions" style="margin-top:12px">
+        <button class="primary" id="run">Run</button>
+        <button class="ghost" id="stop" disabled>Stop</button>
+      </div>
+      <div class="progress" style="margin-top:12px"><div id="bar"></div></div>
+      <div id="status" class="hint" style="margin-top:6px">Idle.</div>
+      <div id="notice" hidden class="notice"></div>
+      <div id="log" class="log" style="margin-top:8px"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Results</h2>
+    <div class="stats"><span>fetched <b id="nFetched">0</b></span><span>unique <b id="nUnique">0</b></span><span>shown <b id="nShown">0</b></span><span>spent <b id="spent">$0.0000</b></span></div>
+    <div class="filters">
+      <label><input type="checkbox" id="fWeb"> has website</label>
+      <label><input type="checkbox" id="fPhone"> has phone</label>
+      <label>min rating <input type="number" id="fRating" min="0" max="5" step="0.5" value="0" style="width:70px"></label>
+      <label>category contains <input type="text" id="fCat" placeholder="dentist"></label>
+      <button class="ghost" id="download" style="margin-left:auto">Download CSV</button>
+    </div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Name</th><th>Category</th><th>Address</th><th>Phone</th><th>Website</th><th>Rating</th><th>Reviews</th><th>From</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+</div>
+
+<script id="lib">
+// Pure helpers. scripts/check-page.mjs extracts this block and runs asserts against it.
+var PRICE = { city: 0.00023, grid: 0.002 };
+function parseCSV(text) {
+  var lines = text.replace(/\r/g, '').split('\n').filter(Boolean), head = splitCSV(lines[0]), out = [];
+  for (var i = 1; i < lines.length; i++) { var p = splitCSV(lines[i]), o = {}; for (var j = 0; j < head.length; j++) o[head[j]] = p[j] || ''; out.push(o); }
+  return out;
+}
+function splitCSV(line) {
+  var parts = [], cur = '', q = false;
+  for (var i = 0; i < line.length; i++) { var ch = line[i];
+    if (ch === '"') { if (q && line[i + 1] === '"') { cur += '"'; i++; } else q = !q; }
+    else if (ch === ',' && !q) { parts.push(cur); cur = ''; } else cur += ch; }
+  parts.push(cur); return parts;
+}
+function haversineKm(aLat, aLng, bLat, bLng) {
+  var R = 6371, d2r = Math.PI / 180, dLat = (bLat - aLat) * d2r, dLng = (bLng - aLng) * d2r;
+  var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) + Math.cos(aLat * d2r) * Math.cos(bLat * d2r) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function areaRadiusKm(pop) { return pop > 5e6 ? 30 : pop > 1e6 ? 20 : 10; }
+function norm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\bcity\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+// Area -> centre row + every row in the same region (state/province) within a population-based radius.
+function resolveArea(rows, name, country) {
+  var n = norm(name); if (!n) return null;
+  var pool = rows.filter(function (r) { return !country || r.country === country; });
+  var exact = pool.filter(function (r) { return norm(r.city) === n; });
+  var cands = exact.length ? exact : pool.filter(function (r) { return norm(r.city).indexOf(n) === 0; });
+  if (!cands.length) return null;
+  var centre = cands.reduce(function (a, b) { return +b.population > +a.population ? b : a; });
+  var radius = areaRadiusKm(+centre.population);
+  var places = pool.filter(function (r) { return r.country === centre.country && r.region_code === centre.region_code && haversineKm(+centre.lat, +centre.lng, +r.lat, +r.lng) <= radius; })
+    .sort(function (a, b) { return +b.population - +a.population; });
+  return { centre: centre, radiusKm: radius, places: places };
+}
+// Square tiles at zoom 14 (about 2.4 km wide at the equator); 2.2 km step gives a little overlap. Only tiles inside the circle.
+function gridTiles(lat, lng, radiusKm) {
+  var step = 2.2, dLat = step / 111, dLng = step / (111 * Math.cos(lat * Math.PI / 180)), tiles = [], n = Math.ceil(radiusKm / step);
+  for (var i = -n; i <= n; i++) for (var j = -n; j <= n; j++) {
+    var la = lat + i * dLat, ln = lng + j * dLng;
+    if (haversineKm(lat, lng, la, ln) <= radiusKm) tiles.push({ lat: +la.toFixed(5), lng: +ln.toFixed(5) });
+  }
+  return tiles;
+}
+function domainOf(url) {
+  if (!url) return ''; var m = String(url).match(/^(?:https?:\/\/)?(?:www\.)?([^\/?#:]+)/i); return m ? m[1].toLowerCase() : '';
+}
+function placeLabel(r) { return r.city + ', ' + (r.region && r.region !== r.city ? r.region + ', ' : '') + r.country_name; }
+// treg relays the provider's response in `body`; the mcp payload may arrive as a JSON string.
+function extractRows(payload, mode) {
+  var p = typeof payload === 'string' ? JSON.parse(payload) : payload; if (!p) return [];
+  var b = p.body !== undefined ? p.body : p; if (typeof b === 'string') { try { b = JSON.parse(b); } catch (e) { return []; } }
+  if (mode === 'grid') { var t = b && b.tasks && b.tasks[0], res = t && t.result && t.result[0]; return (res && res.items || []).filter(function (i) { return i.type === 'maps_search' || i.place_id; }); }
+  return (b && b.rows) || (b && b.data) || [];
+}
+function normalizeRow(row, mode, from) {
+  var rating = row.rating && typeof row.rating === 'object' ? row.rating.value : row.rating;
+  var reviews = row.rating && typeof row.rating === 'object' ? row.rating.votes_count : (row.review_count != null ? row.review_count : row.reviews);
+  var website = mode === 'grid' ? (row.url || (row.domain ? 'https://' + row.domain : '')) : (row.website || '');
+  var placeId = row.place_id || row.cid || '';
+  return {
+    place_id: placeId, name: row.name || row.title || '', category: row.category || (row.categories || [])[0] || '',
+    address: row.address || '', phone: row.phone || '', website: website, company_domain: domainOf(website),
+    rating: rating == null ? '' : rating, reviews_count: reviews == null ? '' : reviews,
+    lat: row.latitude != null ? row.latitude : '', lng: row.longitude != null ? row.longitude : '', search_location: from,
+    maps_url: mode === 'grid' ? (placeId ? 'https://www.google.com/maps/place/?q=place_id:' + placeId : '') : (row.url || '')
+  };
+}
+function dedup(records) { var seen = {}; return records.filter(function (r) { var k = r.place_id || (r.name + '|' + r.address); if (seen[k]) return false; seen[k] = 1; return true; }); }
+var CSV_HEADERS = ['place_id', 'name', 'category', 'address', 'phone', 'website', 'company_domain', 'rating', 'reviews_count', 'lat', 'lng', 'search_location', 'maps_url'];
+function csvEscape(v) { var s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
+function toCSV(records) { return [CSV_HEADERS.join(',')].concat(records.map(function (r) { return CSV_HEADERS.map(function (h) { return csvEscape(r[h]); }).join(','); })).join('\n') + '\n'; }
+</script>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var geo = [], countries = [], mode = 'city', mcp = null, downloads = null, running = false, abort = null;
+  var all = [], unique = [], spent = 0, exampleMode = true;
+  var EXAMPLES = [
+    { name: '1 Deansgate Dental Clinic', category: 'Dentist', address: 'Unit 4, 1 Deansgate, Manchester M3 1AZ', phone: '+44 161 …', website: 'https://1deansgatedental.co.uk/', company_domain: '1deansgatedental.co.uk', rating: 5, reviews_count: 91, search_location: 'Manchester, England, United Kingdom' },
+    { name: 'Deansgate Dental Studio', category: 'Dental clinic', address: '13 Owen St, Manchester M15 4YB', phone: '+44 161 …', website: 'http://deansgatedentalstudio.co.uk/', company_domain: 'deansgatedentalstudio.co.uk', rating: 4.9, reviews_count: 1065, search_location: 'Manchester, England, United Kingdom' },
+    { name: 'Night and Day Emergency Dentist', category: 'Dentist', address: '9 Copson St, Withington, Manchester M20 3HE', phone: '+44 7415 …', website: 'https://www.nightanddayemergencydentist.co.uk/', company_domain: 'nightanddayemergencydentist.co.uk', rating: 4.7, reviews_count: 2062, search_location: 'Manchester, England, United Kingdom' }
+  ];
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function log(msg) { var el = $('log'); el.textContent += msg + '\n'; el.scrollTop = el.scrollHeight; }
+  function notice(kind, html) { var n = $('notice'); if (!html) { n.hidden = true; return; } n.hidden = false; n.className = 'notice ' + kind; n.innerHTML = html; }
+  function store(k, v) { try { localStorage.setItem('mlb:' + k, JSON.stringify(v)); } catch (e) {} }
+  function load(k, d) { try { var v = localStorage.getItem('mlb:' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
+
+  // ---- geography
+  function fillCountries() {
+    var seen = {}; geo.forEach(function (r) { if (!seen[r.country]) seen[r.country] = r.country_name; });
+    countries = Object.keys(seen).map(function (c) { return { code: c, name: seen[c] }; }).sort(function (a, b) { return a.name.localeCompare(b.name); });
+    $('country').innerHTML = countries.map(function (c) { return '<option value="' + c.code + '">' + esc(c.name) + ' (' + c.code + ')</option>'; }).join('');
+    $('country').value = load('country', 'US');
+    fillRegions();
+  }
+  function fillRegions() {
+    var c = $('country').value, seen = {};
+    geo.forEach(function (r) { if (r.country === c && r.region) seen[r.region] = 1; });
+    $('region').innerHTML = '<option value="">— none —</option>' + Object.keys(seen).sort().map(function (r) { return '<option>' + esc(r) + '</option>'; }).join('');
+  }
+  function selectedPlaces() { return Array.prototype.map.call(document.querySelectorAll('#places input:checked'), function (i) { return geo[+i.value]; }); }
+  function renderPlaces(list, title) {
+    var box = $('places');
+    if (!list.length) { box.innerHTML = '<span class="hint">No places found. Try the region picker or add locations below.</span>'; updateEstimate(); return; }
+    box.innerHTML = (title ? '<div class="hint" style="padding:2px 0 6px">' + esc(title) + '</div>' : '') + list.map(function (r) {
+      var idx = geo.indexOf(r);
+      return '<label><input type="checkbox" value="' + idx + '" checked> ' + esc(r.city) + (r.feature === 'PPLX' ? ' <span class="chip">area</span>' : '') + '<span class="pop">' + (+r.population).toLocaleString() + '</span></label>';
+    }).join('');
+    updateEstimate();
+  }
+  function recomputePlaces() {
+    var c = $('country').value, area = $('area').value.trim(), region = $('region').value, minpop = +$('minpop').value || 0;
+    if (area) {
+      var res = resolveArea(geo, area, c);
+      if (!res) { renderPlaces([], ''); return; }
+      renderPlaces(res.places.filter(function (r) { return +r.population >= minpop || r === res.centre; }), res.centre.city + ' + everything within ' + res.radiusKm + ' km');
+    } else if (region) {
+      renderPlaces(geo.filter(function (r) { return r.country === c && r.region === region && +r.population >= minpop; }), region);
+    } else renderPlaces([], '');
+  }
+  function centreRow() { var r = resolveArea(geo, $('area').value.trim(), $('country').value); return r ? r.centre : (selectedPlaces()[0] || null); }
+
+  // ---- jobs
+  function buildJobs() {
+    var q = $('query').value.trim(), extra = $('extra').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
+    if (mode === 'grid') {
+      var c = centreRow(); if (!c) return [];
+      return gridTiles(+c.lat, +c.lng, +$('radius').value || 10).map(function (t) {
+        return { mode: 'grid', label: t.lat + ',' + t.lng, endpoint_id: 'dataforseo.x.serp-google-maps-live-advanced',
+          params: [{ keyword: q, location_coordinate: t.lat + ',' + t.lng + ',14z', language_code: 'en', depth: 100 }], cap: +$('capg').value || 0.01 };
+      });
+    }
+    var locs = selectedPlaces().map(placeLabel).concat(extra), lim = +$('limit').value || 100;
+    return locs.map(function (loc) { return { mode: 'city', label: loc, endpoint_id: 'crawl4ai.google.serp.maps', params: { query: q, location: loc, limit: lim }, cap: +$('cap').value || 0.01 }; });
+  }
+  function updateEstimate() {
+    var n = buildJobs().length, price = PRICE[mode];
+    $('estimate').textContent = n + (mode === 'grid' ? ' tiles' : ' searches') + ' · ≈ $' + (n * price).toFixed(2) + ' (' + '$' + price + ' each)';
+  }
+
+  function explainError(e) {
+    var code = e && e.code || 'upstream_error', s = 'treg';
+    switch (code) {
+      case 'server_not_connected': return ['bad', 'No claude.ai connector named <b>' + s + '</b>. Add it in claude.ai Settings → Connectors → Add custom connector, name <b>treg</b>, URL <code>https://treg.to/mcp/</code>, sign in, then reload this page.'];
+      case 'needs_reauth': return ['bad', 'The <b>' + s + '</b> connector needs reconnecting in claude.ai Settings → Connectors.'];
+      case 'not_in_manifest': return ['bad', 'This page is not allowed to use <b>' + s + '</b> for your account. Allow it from the artifact\'s Permissions menu.'];
+      case 'approval_required': return ['warn', 'Each call needs your approval. Press Run again and allow it when asked.'];
+      case 'blocked_by_policy': return ['bad', 'Your organisation blocks this tool for this page.'];
+      case 'tool_error': return ['bad', 'treg answered with an error: ' + esc(e.message || '').slice(0, 300)];
+      case 'cancelled': return ['warn', 'Stopped.'];
+      default: return ['bad', 'Call failed (' + esc(code) + '): ' + esc(e.message || '').slice(0, 300)];
+    }
+  }
+
+  async function callOnce(job, signal) {
+    var res = await mcp.callTool('treg', 'call', { endpoint_id: job.endpoint_id, params: job.params, max_cost_usd: job.cap }, { signal: signal, cache: false });
+    var p = res.payload, pObj = typeof p === 'string' ? JSON.parse(p) : p;
+    if (pObj && pObj.status && pObj.status >= 400) { var err = new Error((pObj.body && (pObj.body.detail && pObj.body.detail.message || pObj.body.error)) || ('HTTP ' + pObj.status)); err.code = 'tool_error'; throw err; }
+    if (pObj && typeof pObj.cost_usd === 'number') spent += pObj.cost_usd;
+    return extractRows(pObj, job.mode).map(function (r) { return normalizeRow(r, job.mode, job.label); });
+  }
+
+  async function run() {
+    var q = $('query').value.trim(); if (!q) { notice('warn', 'Enter a business type first.'); return; }
+    if (!mcp) { notice('bad', 'Connector access is not available in this view. Open the artifact in claude.ai with the treg connector added.'); return; }
+    var jobs = buildJobs(); if (!jobs.length) { notice('warn', 'Nothing to search: pick an area, a region, or add locations.'); return; }
+    running = true; abort = new AbortController(); exampleMode = false; all = []; unique = []; spent = 0;
+    $('run').disabled = true; $('stop').disabled = false; notice(''); $('log').textContent = '';
+    store('form', { query: q, country: $('country').value, area: $('area').value, region: $('region').value, minpop: $('minpop').value, extra: $('extra').value, mode: mode });
+    var done = 0, failed = 0, i = 0, lastErr = null;
+    async function worker() {
+      while (i < jobs.length && running) {
+        var job = jobs[i++];
+        try {
+          var rows = await callOnce(job, abort.signal);
+          all = all.concat(rows); unique = dedup(all);
+          var sat = job.mode === 'grid' ? rows.length >= 100 : rows.length >= (job.params.limit || 100);
+          log('[' + (done + failed + 1) + '/' + jobs.length + '] ' + job.label + ' → ' + rows.length + (sat ? ' (saturated)' : ''));
+          if (sat && job.mode === 'grid') job.saturated = true;
+        } catch (e) {
+          lastErr = e; failed++;
+          if (e && e.code === 'cancelled') { running = false; break; }
+          log('[' + (done + failed) + '/' + jobs.length + '] ' + job.label + ' ✗ ' + (e && e.code || 'error'));
+          if (e && (e.code === 'server_not_connected' || e.code === 'needs_reauth' || e.code === 'not_in_manifest' || e.code === 'blocked_by_policy')) { running = false; break; }
+          if (e && e.retryable) { await new Promise(function (r) { setTimeout(r, (e.retryAfterMs || 1500) + Math.random() * 500); }); try { var rows2 = await callOnce(job, abort.signal); all = all.concat(rows2); unique = dedup(all); failed--; log('  retry ok → ' + rows2.length); } catch (e2) { lastErr = e2; } }
+          continue;
+        }
+        done++;
+        $('bar').style.width = Math.round(100 * (done + failed) / jobs.length) + '%';
+        $('status').textContent = (done + failed) + ' of ' + jobs.length + ' calls · ' + unique.length + ' unique';
+        render();
+      }
+    }
+    await Promise.all([worker(), worker()]);
+    running = false; $('run').disabled = false; $('stop').disabled = true; $('bar').style.width = '100%';
+    var satCount = jobs.filter(function (j) { return j.saturated; }).length;
+    $('status').textContent = 'Done: ' + done + ' ok, ' + failed + ' failed · ' + unique.length + ' unique businesses' + (satCount ? ' · ' + satCount + ' saturated tiles (shrink the radius or re-run those areas)' : '');
+    if (lastErr && failed) { var x = explainError(lastErr); notice(x[0], x[1]); }
+    render();
+  }
+
+  // ---- results
+  function filtered() {
+    var src = exampleMode ? EXAMPLES : unique, web = $('fWeb').checked, ph = $('fPhone').checked, mr = +$('fRating').value || 0, cat = $('fCat').value.trim().toLowerCase();
+    return src.filter(function (r) { return (!web || r.website) && (!ph || r.phone) && (!mr || +r.rating >= mr) && (!cat || String(r.category).toLowerCase().indexOf(cat) >= 0); });
+  }
+  function render() {
+    var list = filtered();
+    $('nFetched').textContent = exampleMode ? '0' : all.length; $('nUnique').textContent = exampleMode ? '0' : unique.length; $('nShown').textContent = list.length;
+    $('spent').textContent = '$' + spent.toFixed(4);
+    $('rows').innerHTML = list.slice(0, 500).map(function (r) {
+      var site = r.website && /^https:\/\//i.test(r.website) ? '<a href="' + esc(r.website) + '" target="_blank" rel="noopener">' + esc(r.company_domain || r.website) + '</a>' : esc(r.company_domain || r.website || '');
+      return '<tr' + (exampleMode ? ' class="example"' : '') + '><td>' + esc(r.name) + (exampleMode ? ' <span class="chip">example</span>' : '') + '</td><td>' + esc(r.category) + '</td><td>' + esc(r.address) + '</td><td class="num">' + esc(r.phone) + '</td><td>' + site + '</td><td class="num">' + esc(r.rating) + '</td><td class="num">' + esc(r.reviews_count) + '</td><td class="num">' + esc(r.search_location) + '</td></tr>';
+    }).join('') || '<tr><td colspan="8" class="hint">No rows match.</td></tr>';
+  }
+  async function download() {
+    var list = exampleMode ? [] : filtered(); if (!list.length) { notice('warn', 'Run a search first.'); return; }
+    var csv = toCSV(list), name = ($('query').value.trim().replace(/[^a-z0-9]+/gi, '-') || 'maps') + '-' + ($('area').value.trim() || $('region').value || $('country').value).replace(/[^a-z0-9]+/gi, '-') + '.csv';
+    if (downloads) { try { await downloads.save({ filename: name, data: csv }); notice('ok', 'Saved ' + esc(name) + ' (' + list.length + ' rows).'); return; } catch (e) { if (e && e.code === 'declined') return; } }
+    try { await navigator.clipboard.writeText(csv); notice('ok', 'Download unavailable here, so the CSV (' + list.length + ' rows) was copied to your clipboard.'); }
+    catch (e) { notice('warn', 'Could not save or copy. Open this artifact in claude.ai on a computer to download.'); }
+  }
+
+  // ---- wiring
+  function setMode(m) { mode = m; $('modeCity').setAttribute('aria-pressed', m === 'city'); $('modeGrid').setAttribute('aria-pressed', m === 'grid');
+    $('cityopts').hidden = m !== 'city'; $('gridopts').hidden = m !== 'grid';
+    $('modehint').textContent = m === 'grid' ? 'Tiles the area around the centre at zoom 14 and searches each tile, 100 rows per tile. Exhaustive; costs more.' : 'One text search per place, up to 100 rows each. Thorough and cheap.';
+    updateEstimate(); }
+  $('modeCity').onclick = function () { setMode('city'); }; $('modeGrid').onclick = function () { setMode('grid'); };
+  $('country').onchange = function () { store('country', $('country').value); fillRegions(); recomputePlaces(); };
+  ['area', 'region', 'minpop'].forEach(function (id) { $(id).addEventListener('input', recomputePlaces); });
+  ['extra', 'limit', 'radius', 'query'].forEach(function (id) { $(id).addEventListener('input', updateEstimate); });
+  $('places').addEventListener('change', updateEstimate);
+  $('all').onclick = function (e) { e.preventDefault(); document.querySelectorAll('#places input').forEach(function (i) { i.checked = true; }); updateEstimate(); };
+  $('none').onclick = function (e) { e.preventDefault(); document.querySelectorAll('#places input').forEach(function (i) { i.checked = false; }); updateEstimate(); };
+  ['fWeb', 'fPhone', 'fRating', 'fCat'].forEach(function (id) { $(id).addEventListener('input', render); });
+  $('run').onclick = run; $('stop').onclick = function () { running = false; if (abort) abort.abort(); };
+  $('download').onclick = download;
+
+  render();
+  fetch('data/cities.csv').then(function (r) { return r.text(); }).then(function (t) {
+    geo = parseCSV(t); fillCountries();
+    var f = load('form', null);
+    if (f) { $('query').value = f.query || ''; $('country').value = f.country || 'US'; fillRegions(); $('area').value = f.area || ''; $('region').value = f.region || ''; $('minpop').value = f.minpop || 15000; $('extra').value = f.extra || ''; setMode(f.mode || 'city'); }
+    recomputePlaces();
+  }).catch(function () { notice('bad', 'Could not load the places file (data/cities.csv). Extra locations still work.'); });
+
+  if (window.claude && window.claude.use) {
+    window.claude.use('mcp').then(function (m) { mcp = m; $('connector').textContent = m ? 'Searches run through your treg connector (claude.ai Settings → Connectors, custom connector “treg”, https://treg.to/mcp/).' : 'No connector access in this view: open in claude.ai with the treg connector added.'; });
+    window.claude.use('downloads').then(function (d) { downloads = d; });
+  } else { $('connector').textContent = 'Preview only: no connector access here.'; }
+})();
+</script>
