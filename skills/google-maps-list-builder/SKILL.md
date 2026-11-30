@@ -80,14 +80,16 @@ costs the same $0.00023 and stops at 100.
 
 | Run | Calls | Rows | Unique | Cost | Time |
 |---|---|---|---|---|---|
-| City mode: Pune + 7 places within 20 km | 8 | 618 | 517 | $0.0016 | 64 s |
-| Grid mode: 5 km radius, 2.2 km tiles | 21 | 2,100 | 853 | $0.042 | 280 s |
-| Both merged | 29 | | 1,193 | $0.044 | |
+| City sweep only (`--no-grid`): Pune + 7 places | 8 | 618 | 517 | $0.0016 | 64 s |
+| Grid only: 5 km radius, 2.2 km tiles | 21 | 2,100 | 853 | $0.042 | 280 s |
+| Those two merged | 29 | | 1,193 | $0.044 | |
+| **Full job** (`--area`, 3 km grid): sweep 8 + grid 5 + refine 20 | 33 | 3,091 | 976 | $0.052 | 327 s |
 
-Only 177 businesses appeared in both, so the two modes are complementary, not substitutes: city mode reaches
-the suburbs, grid mode digs into the centre. All 21 tiles came back full, so even 853 is a floor for central
-Pune; the next step is `--tile-km=1.1` (about 80 tiles, $0.16). Field completeness was the same in both: 60–63%
-had a website, 93–94% a phone, 96–97% a rating.
+Only 177 businesses appeared in both the sweep and the grid, so the passes are complementary, not substitutes:
+the sweep reaches the suburbs, the grid digs into the centre, refine digs deeper. Central Pune is dense enough
+that 18 of the 20 refined tiles were still full, which the run reports along with the exact flag to go one
+level further. Field completeness was the same in every pass: 60–63% had a website, 93–94% a phone, 96–97% a
+rating.
 
 **Example, dense category:** "restaurant" in London. City mode: 157 places in England within 30 km, 157
 searches, about $0.04, most central places saturated. Grid mode at 10 km: 69 tiles at $0.002, about $0.14;
@@ -121,20 +123,28 @@ Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does
   `treg`; if they want it and don't have one, walk them through creating it (steps under *Web app*) before
   publishing the page.
 
-**What to do:**
+**What to do:** one command does the whole job.
 
-1. Resolve the place. `resolveArea("New York", "US")` picks the biggest GeoNames match and returns every place
-   within a population-based radius (>5M people → 30 km, >1M → 20 km, else 10 km). Show the count.
-2. Dry-run first and state the cost: `places × $0.00023` in city mode, `tiles × $0.002` in grid mode. A 10 km
-   grid is ~65 tiles; 30 km is ~600. The dry run prints both.
-3. Run. Dedupe by `place_id`. Flag any search that returned a full page (100 rows): that place or tile has more
-   businesses than one query shows. City mode: add grid mode for the centre. Grid mode: re-run with smaller
-   tiles (`--tile-km=1.1`). For a complete list of a dense city, run both modes and merge on `place_id`.
-4. Hand over the CSV and the counts: rows fetched, unique businesses, how many have a website / phone.
+1. Dry-run: `npm run scrape -- --query="dentist" --area="New York, US" --dry-run`. It resolves the place
+   (biggest GeoNames match, then every place in the same state within 30 / 20 / 10 km by population), lays a
+   10 km grid over the centre, and prints the plan with the cost: typically $0.10–$0.20, worst case under $1,
+   capped by `--budget` (default $2). Tell the person the numbers.
+2. Run the same command without `--dry-run`. It does three passes, deduped on `place_id`: city sweep (one
+   search per place, reaches the suburbs), grid (100 rows per tile, digs into the centre), refine (every full
+   tile split into four smaller ones). It stops before any call that would pass the budget and saves what it
+   has.
+3. Read the closing lines. "N tiles still full after refine" means an even denser core; re-run with the
+   suggested `--tile-km` if completeness matters more than the extra cost. "City searches were full" names
+   suburbs with their own dense centre; add `--grid="Suburb, CC"` for those.
+4. Apply the person's exclusions as filter flags, hand over the CSV and the counts: rows fetched, unique
+   businesses, share with website and phone, spend.
 5. Then the required qualification step.
 
-**What to report:** place list used, calls made and cost, unique businesses, share with website and phone, and
-which places were saturated.
+Cheaper variants when the person says so: `--no-grid` (city sweep only, cents), `--no-refine`, `--region`
+for a whole state, `--cities` for a hand-typed list.
+
+**What to report:** place list used, calls made and spend, unique businesses, share with website and phone,
+and what was still saturated.
 
 ## Required step: qualify with /icp-prompt-builder
 
@@ -201,8 +211,11 @@ makes treg refuse any single call above the cap.
 ### Run
 
 ```bash
-# City + every place in the same state within 30 km (NYC: 113 places; London: 157; Pune: 8)
+# The full job: city sweep (NYC: 113 places) + 10 km grid over the centre + refine full tiles, under $2
 npm run scrape -- --query="dentist" --area="New York, US"
+
+# Same, cheapest form: city sweep only (about $0.03 for NYC)
+npm run scrape -- --query="dentist" --area="New York, US" --no-grid
 
 # Whole state / province, places with 500k+ people
 npm run scrape -- --query="dentist" --country=IN --region=Maharashtra --min-pop=500000
@@ -210,9 +223,9 @@ npm run scrape -- --query="dentist" --country=IN --region=Maharashtra --min-pop=
 # Hand-picked locations, any format Google Maps understands (postcodes included)
 npm run scrape -- --query="plumber" --cities="Manchester, England, UK;Leeds, UK;CR0, UK"
 
-# Exhaustive grid around a city centre (DataForSEO via treg, $0.002 per tile); 1.1 km tiles when they come back full
+# Grid + refine only, no city sweep (DataForSEO via treg, $0.002 per tile); smaller tiles for a very dense core
 npm run scrape -- --query="restaurant" --grid="Pune, IN" --radius-km=10
-npm run scrape -- --query="restaurant" --grid="Pune, IN" --radius-km=5 --tile-km=1.1
+npm run scrape -- --query="restaurant" --grid="Pune, IN" --radius-km=5 --tile-km=1.1 --budget=1
 
 # See the location list, call count and cost first, no API calls
 npm run scrape -- --query="dentist" --area="New York, US" --dry-run
@@ -259,8 +272,10 @@ google-maps-list-builder/
 - **Filter on `category`**, not on the query. Searching "restaurant" also returns bars and cafés.
 - **Narrow categories beat broad ones.** "Cosmetic dentist" finds a different, smaller set than "dentist"; run
   both and dedupe if the ICP is specific.
-- **Grid mode saturation:** a tile that returns 100 rows has more. Shrinking the radius does not help; smaller
-  tiles do: `--tile-km=1.1` (zoom 15) quadruples the tile count and the cost. Both runners flag full tiles.
+- **Saturation:** a search or tile that returns 100 rows has more. The CLI refines full tiles once by itself
+  (four quarter tiles each); if tiles are still full, `--tile-km` halves them again at four times the cost.
+  Shrinking the radius never helps. The web app flags full tiles; refine there by lowering the tile size.
+- **Budget:** `--budget` (default $2) is a hard stop; the run saves what it has and tells you how to continue.
 - **A place that returns 0 rows** is usually a provider miss, not an empty town (crawl4ai's hit rate is about
   94%). Re-run that one place; it costs a fraction of a cent. In our Pune test one suburb returned 0 on the
   first pass and 70 on the second.

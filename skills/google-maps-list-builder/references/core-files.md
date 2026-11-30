@@ -269,24 +269,32 @@ import type { Place } from './types.js';
 const USAGE = `
 Google Maps List Builder (any country, via treg)
 
-  npm run scrape -- --query="dentist" --area="New York, US"            # city + every place in the state within 30 km
+  npm run scrape -- --query="dentist" --area="New York, US"        # the full job: city sweep + grid + refine, under --budget
+  npm run scrape -- --query="dentist" --area="Pune, IN" --dry-run  # see places, tiles and best/worst cost first
   npm run scrape -- --query="dentist" --country=IN --region=Maharashtra --min-pop=500000
   npm run scrape -- --query="plumber" --cities="Manchester, England, UK;Leeds, UK;CR0, UK"
-  npm run scrape -- --query="restaurant" --grid="Pune, IN" --radius-km=10  # exhaustive point search
+
+WHAT --area DOES (in this order, deduped on place_id, stopping when --budget would be exceeded)
+  1. City sweep: one search per GeoNames place around the centre (~$0.00023 each). Reaches the suburbs.
+  2. Grid: tiles over the centre, 100 rows per tile ($0.002 each). Digs into the dense core.
+  3. Refine: every tile that came back full is split into four smaller tiles and searched again, once.
 
 OPTIONS
   --query=TEXT        Business type (required)
-  --area="City, CC"   Resolve a city and sweep everything around it (CC = ISO-2 country)
+  --area="City, CC"   Resolve a city and do the full job around it (CC = ISO-2 country)
   --country=CC        Country for --region (default us)
-  --region=NAME       Sweep a whole state/province (use with --min-pop to keep it cheap)
+  --region=NAME       Sweep a whole state/province (city searches only; use with --min-pop)
   --cities=A;B;C      Free-text locations, ';'-separated, exactly as you'd type in Google Maps
   --min-pop=N         Drop places below N people (default 15000)
-  --grid="City, CC"   Grid mode: tiles around the city centre, 100 rows per tile ($0.002 each)
-  --radius-km=N       Grid radius (default 10)
-  --tile-km=N         Grid tile size (default 2.2 = zoom 14; use 1.1 when tiles come back full)
+  --grid="City, CC"   Grid + refine only, no city sweep
+  --radius-km=N       Grid radius around the centre (default 10)
+  --tile-km=N         Grid tile size (default 2.2 = zoom 14)
+  --no-grid           City sweep only (cheapest, not exhaustive)
+  --no-refine         Skip the refinement pass
+  --budget=USD        Stop before any call that would push total spend past this (default 2.00)
   --limit=N           Rows per call (default 100)
-  --max-cost=USD      Cap per call, refused by treg above it (default 0.01)
-  --dry-run           Print the locations, call count and cost; make no API calls
+  --max-cost=USD      Cap per single call, refused by treg above it (default 0.01)
+  --dry-run           Print the plan with best and worst case cost; make no API calls
   --output=PATH       CSV path (default ./output/results.csv)
 
 FILTERS (applied after the fetch, before the CSV; they cost nothing)
@@ -326,6 +334,9 @@ function applyFilters(ps: Place[], f: Filters): Place[] {
   });
 }
 
+type Job = { label: string; tile?: { lat: number; lng: number; step: number } };
+const price = (j: Job) => (j.tile ? PRICE.grid : PRICE.city);
+
 async function main() {
   const args = process.argv.slice(2);
   const query = arg(args, '--query'), area = arg(args, '--area'), grid = arg(args, '--grid');
@@ -333,58 +344,97 @@ async function main() {
   const region = arg(args, '--region'), cities = arg(args, '--cities');
   const minPop = +(arg(args, '--min-pop') || 15000), limit = +(arg(args, '--limit') || 100);
   const radiusKm = +(arg(args, '--radius-km') || 10), tileKm = +(arg(args, '--tile-km') || 2.2), output = arg(args, '--output') || './output/results.csv';
-  const maxCost = +(arg(args, '--max-cost') || 0.01), dryRun = args.includes('--dry-run');
+  const maxCost = +(arg(args, '--max-cost') || 0.01), budget = +(arg(args, '--budget') || 2), dryRun = args.includes('--dry-run');
+  const noGrid = args.includes('--no-grid'), noRefine = args.includes('--no-refine');
   const filters: Filters = {
     minRating: +(arg(args, '--min-rating') || 0), maxRating: +(arg(args, '--max-rating') || 0), minReviews: +(arg(args, '--min-reviews') || 0),
     rated: arg(args, '--rated'), hasWebsite: args.includes('--has-website'), hasPhone: args.includes('--has-phone'), category: arg(args, '--category'),
   };
   if (!query || !(area || grid || region || cities)) { console.log(USAGE); process.exit(1); }
+  const q: string = query;
 
-  // Build the job list: either text locations (city mode) or tiles (grid mode).
-  const jobs: { label: string; tile?: { lat: number; lng: number } }[] = [];
+  // ---- plan: city searches first (cheap, wide), then grid tiles (dense core)
+  const cityJobs: Job[] = [], gridJobs: Job[] = [];
+  const addGrid = (lat: number, lng: number, what: string) => {
+    for (const t of gridTiles(lat, lng, radiusKm, tileKm)) gridJobs.push({ label: `${t.lat},${t.lng}`, tile: { ...t, step: tileKm } });
+    console.log(`Grid: ${what}, ${radiusKm} km radius, ${tileKm} km tiles (zoom ${zoomForStep(tileKm)}) -> ${gridJobs.length} tiles`);
+  };
+  if (area) {
+    const { name, cc } = splitCC(area);
+    const res = resolveArea(name, cc); if (!res) throw new Error(`Unknown place: ${area}`);
+    const places = res.places.filter(p => p.population >= minPop || p === res.centre);
+    console.log(`Area: ${res.centre.city} + ${places.length - 1} places within ${res.radiusKm} km`);
+    for (const p of places) cityJobs.push({ label: placeLabel(p) });
+    if (!noGrid) addGrid(res.centre.lat, res.centre.lng, `${res.centre.city} centre`);
+  }
   if (grid) {
     const { name, cc } = splitCC(grid);
     const res = resolveArea(name, cc); if (!res) throw new Error(`Unknown place: ${grid}`);
-    for (const t of gridTiles(res.centre.lat, res.centre.lng, radiusKm, tileKm)) jobs.push({ label: `${t.lat},${t.lng}`, tile: t });
-    console.log(`Grid: ${res.centre.city} centre, ${radiusKm} km radius, ${tileKm} km tiles (zoom ${zoomForStep(tileKm)}) -> ${jobs.length} tiles`);
-  } else {
-    if (area) {
-      const { name, cc } = splitCC(area);
-      const res = resolveArea(name, cc); if (!res) throw new Error(`Unknown place: ${area}`);
-      const places = res.places.filter(p => p.population >= minPop || p === res.centre);
-      console.log(`Area: ${res.centre.city} + ${places.length - 1} places within ${res.radiusKm} km`);
-      for (const p of places) jobs.push({ label: placeLabel(p) });
-    }
-    if (region) for (const p of byRegion(country, region, minPop)) jobs.push({ label: placeLabel(p) });
-    if (cities) for (const c of cities.split(';').map(s => s.trim()).filter(Boolean)) jobs.push({ label: c });
+    addGrid(res.centre.lat, res.centre.lng, `${res.centre.city} centre`);
   }
-  if (!jobs.length) { console.error('No locations resolved.'); process.exit(1); }
+  if (region) for (const p of byRegion(country, region, minPop)) cityJobs.push({ label: placeLabel(p) });
+  if (cities) for (const c of cities.split(';').map(s => s.trim()).filter(Boolean)) cityJobs.push({ label: c });
+  if (!cityJobs.length && !gridJobs.length) { console.error('No locations resolved.'); process.exit(1); }
 
-  const unit = grid ? PRICE.grid : PRICE.city;
-  console.log(`"${query}" across ${jobs.length} ${grid ? 'tiles' : 'locations'} ≈ $${(jobs.length * unit).toFixed(2)}${dryRun ? ' (dry run)' : ''}`);
-  if (dryRun) { jobs.forEach((j, i) => console.log(`  ${i + 1}. ${j.label}`)); return; }
+  const base = cityJobs.length * PRICE.city + gridJobs.length * PRICE.grid;
+  const worst = base + (noRefine ? 0 : gridJobs.length * 4 * PRICE.grid);
+  console.log(`"${query}": ${cityJobs.length} city searches + ${gridJobs.length} grid tiles` +
+    ` ≈ $${base.toFixed(2)} (worst case with refine $${worst.toFixed(2)}, budget $${budget.toFixed(2)})${dryRun ? ' (dry run)' : ''}`);
+  if (dryRun) {
+    cityJobs.forEach((j, i) => console.log(`  city ${i + 1}. ${j.label}`));
+    if (gridJobs.length) console.log(`  grid: ${gridJobs.length} tiles from ${gridJobs[0].label} to ${gridJobs[gridJobs.length - 1].label}`);
+    return;
+  }
 
   const token = process.env.TREG_TOKEN;
   if (!token) console.log('No TREG_TOKEN set: calling through the treg CLI (run `treg login` once; install: curl -fsSL https://treg.to/install.sh | sh)');
   const client = new MapsClient({ token, requestsPerSecond: 2, maxCostPerCallUsd: maxCost });
-  const all: Place[] = []; const start = Date.now(); let full = 0;
-  for (let i = 0; i < jobs.length; i++) {
-    const j = jobs[i]; process.stdout.write(`  [${i + 1}/${jobs.length}] ${j.label} `);
-    try {
-      const rows = j.tile
-        ? await client.nearby({ query, lat: j.tile.lat, lng: j.tile.lng, zoom: zoomForStep(tileKm), limit })
-        : await client.search({ query, limit }, j.label);
-      all.push(...rows);
-      const saturated = rows.length >= limit; if (saturated) full++;
-      console.log(`${rows.length}${saturated ? ' (full page: more here than one search shows)' : ''}`);
-    } catch (err: any) { console.log(`ERROR ${err.message}`); }
+  const all: Place[] = []; const start = Date.now();
+  let stopped = false;
+
+  // ---- run one pass of jobs; returns the jobs that came back full
+  async function runPass(name: string, jobs: Job[]): Promise<Job[]> {
+    const full: Job[] = [];
+    console.log(`\n${name}: ${jobs.length} calls`);
+    for (let i = 0; i < jobs.length; i++) {
+      const j = jobs[i];
+      if (client.spentUsd + price(j) > budget) { console.log(`  budget $${budget.toFixed(2)} reached after $${client.spentUsd.toFixed(4)}; ${jobs.length - i} calls skipped`); stopped = true; break; }
+      process.stdout.write(`  [${i + 1}/${jobs.length}] ${j.label} `);
+      try {
+        const rows = j.tile
+          ? await client.nearby({ query: q, lat: j.tile.lat, lng: j.tile.lng, zoom: zoomForStep(j.tile.step), limit })
+          : await client.search({ query: q, limit }, j.label);
+        all.push(...rows);
+        if (rows.length >= limit) full.push(j);
+        console.log(`${rows.length}${rows.length >= limit ? ' (full)' : ''}`);
+      } catch (err: any) { console.log(`ERROR ${err.message}`); }
+    }
+    return full;
   }
+
+  const fullPlaces = await runPass('City sweep', cityJobs);
+  let fullTiles = gridJobs.length && !stopped ? await runPass('Grid', gridJobs) : [];
+  if (fullTiles.length && !noRefine && !stopped) {
+    // ponytail: one refinement level (quarter tiles). A second level is the same loop again if a city needs it.
+    const sub: Job[] = [];
+    for (const j of fullTiles) {
+      const s = j.tile!.step / 2, d = s / 2, dLat = d / 111, dLng = d / (111 * Math.cos((j.tile!.lat * Math.PI) / 180));
+      for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+        const lat = +(j.tile!.lat + a * dLat).toFixed(5), lng = +(j.tile!.lng + b * dLng).toFixed(5);
+        sub.push({ label: `${lat},${lng}`, tile: { lat, lng, step: s } });
+      }
+    }
+    fullTiles = await runPass(`Refine (${fullTiles.length} full tiles -> ${sub.length} tiles of ${(tileKm / 2).toFixed(2)} km)`, sub);
+  }
+
   const unique = dedup(all);
   const kept = applyFilters(unique, filters);
   await exportCSV(kept, output);
   console.log(`\n${all.length} rows, ${unique.length} unique, ${kept.length} after filters -> ${output}`);
-  console.log(`${full} saturated ${grid ? 'tiles' : 'places'} · spent $${client.spentUsd.toFixed(4)} · ${((Date.now() - start) / 1000).toFixed(0)}s`);
-  if (grid && full > jobs.length / 2) console.log(`Most tiles were full: re-run with --tile-km=${(tileKm / 2).toFixed(2)} to see what they hide.`);
+  console.log(`spent $${client.spentUsd.toFixed(4)} · ${((Date.now() - start) / 1000).toFixed(0)}s`);
+  if (fullPlaces.length) console.log(`${fullPlaces.length} city searches were full: ${fullPlaces.map(j => j.label.split(',')[0]).join(', ')} (the grid covers the centre; add --grid for another hub)`);
+  if (fullTiles.length) console.log(`${fullTiles.length} tiles still full after refine: run again with --tile-km=${(tileKm / 4).toFixed(2)} --radius-km=${radiusKm} for the rest`);
+  if (stopped) console.log('Stopped at the budget. Raise --budget to continue; results so far are saved.');
 }
 
 main().catch(err => { console.error('Fatal:', err.message); process.exit(1); });
