@@ -25,6 +25,58 @@ including neighbourhood-level rows (Harlem, Astoria, Navi Mumbai, Brent). That i
 York" expand to the five boroughs, 60-odd neighbourhoods and the nearby towns in New York State (113 places,
 about $0.03 of searches) without anyone typing a zip code.
 
+## What this skill does, and why it is built this way
+
+**The problem with Google Maps.** Maps is a viewport, not a database. Any search, through the website, the
+Places API or a scraper, answers "what is near the centre of this view", and stops at roughly 20 results per
+page and 100–120 per query. New York has several thousand dentists; "dentist in New York" shows you a hundred of
+them, chosen by Google's ranking, and there is no page 7. The number of results you can get is the number of
+*distinct places you search*, not the size of the query.
+
+**Why zip codes were the old answer.** Searching "dentist in 10014", then 10013, then 10012, moves the viewport
+across the map in small steps. Each step surfaces a different hundred businesses, and deduping by `place_id`
+gives you the full set. That is why every serious Maps scraper is really a *geography splitter* with a Maps
+client underneath. Zip codes worked as a splitter for the US only: nowhere else has dense, numeric, public
+postal areas with centroids, and the free US zip databases come with redistribution terms that stop you
+shipping them in a repo (which is exactly why the first version of this skill shipped without its CSV).
+
+**What we use instead.** A worldwide place list from GeoNames (CC-BY 4.0): 34,000 cities, towns and
+*neighbourhoods* with 15,000+ people, in 244 countries, with coordinates and population. "New York, US" resolves
+to New York City and every GeoNames place in the state within 30 km: the five boroughs, 60-odd neighbourhoods
+(Harlem, Astoria, Bushwick, Jamaica…) and the nearby towns, 113 places. "Pune, IN" gives Pune plus Pimpri,
+Shivaji Nagar and five more. That list drives one search per place. For categories so dense that even a
+neighbourhood has more than 100 (restaurants, cafés, salons in a capital), *grid mode* lays 2.4 km tiles over
+the area and searches each tile from its centre coordinate, which is the exhaustive version of the same idea.
+
+**Direct scraper vs this skill**
+
+| | One query into Apify / SerpAPI / a browser scraper | This skill |
+|---|---|---|
+| Results per run | 20–120, Google's pick | one search per place, deduped; thousands for a city |
+| Geography | you type a location string | resolves a city to its neighbourhoods and towns, any country |
+| Dense categories | silently truncated | grid mode, with saturated tiles flagged |
+| Duplicates | yours to clean | deduped by `place_id` across every search |
+| Cost control | per-result pricing, no preview | dry run with place count and cost before any call |
+| Output | provider's raw fields | `company_domain` column, ready for owner lookup |
+| Qualification | none | required `/icp-prompt-builder` pass before enrichment spend |
+
+**Example, measured on 1 Dec 2026 ("dentist", crawl4ai via treg, $0.00023 per search):**
+
+| Run | Searches | Businesses | Unique |
+|---|---|---|---|
+| Direct: "dentist" in New York City | 1 | 100 (capped) | 100 |
+| Our sweep, first 5 of 113 places (Brooklyn, Harlem, Astoria, Jamaica, Staten Island) | 5 | 500 | 500, zero overlap with the direct query |
+| Both together | 6 | 600 | 600 |
+
+Every one of those five neighbourhood searches came back full, so each has more than 100 dentists on its own;
+the full 113-place sweep (about $0.03) lands in the thousands, and grid mode would go further. A direct query
+costs the same $0.00023 and stops at 100.
+
+**Example, dense category:** "restaurant" in London. City mode: London resolves to 157 places in England within
+30 km, 157 searches, about $0.04, each capped at 100, so up to 15,700 rows before dedup and most central places
+saturated. Grid mode at 10 km: 69 tiles at $0.002, about $0.14, 100 per tile with the saturated ones flagged;
+shrink the radius or re-run those for the rest.
+
 ## How this fits in the cold email flow
 
 Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does NOT give you PEOPLE.
