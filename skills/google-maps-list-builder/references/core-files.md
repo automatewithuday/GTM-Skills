@@ -3,12 +3,22 @@
 Copy these into a fresh project (see SKILL.md → Project Setup), plus `data/cities.csv` from this skill folder
 (or regenerate it with `scripts/build_geo_db.py`). Works for any country.
 
+The CLI calls Google Maps through **treg** (https://treg.to), the same two endpoints the web app uses, over
+treg's plain REST API: `POST https://treg.to/call/<endpoint-id>` with an `X-Treg-Token` header. treg relays the
+provider's response unchanged, charges the provider's own price (0% markup) from a prepaid balance, and never
+bills a failed call. `X-Treg-Route-Max-Cost` caps each call.
+
+| Mode | Endpoint | Price | Returns |
+|---|---|---|---|
+| City | `crawl4ai.google.serp.maps` | ~$0.00023 | up to 100 businesses for a query in a free-text location |
+| Grid | `dataforseo.x.serp-google-maps-live-advanced` | $0.002 | 100 businesses as seen from one coordinate at zoom 14 |
+
 ```
 google-maps-scraper/
   data/cities.csv      # GeoNames places >= 15,000 people, worldwide (CC-BY 4.0)
   src/index.ts         # CLI entry point
   src/geo.ts           # Area resolver, region filter, grid tiles
-  src/client.ts        # RapidAPI Maps Data client with rate limiting
+  src/client.ts        # treg client: rate limit, retries, cost cap, both providers normalised
   src/csv.ts           # CSV export
   src/types.ts         # Interfaces
 ```
@@ -18,8 +28,7 @@ google-maps-scraper/
 ```typescript
 export interface SearchParams {
   query: string;        // "dentist", "roofing contractor"
-  limit?: number;       // max results per search (default 20, provider max 20)
-  country?: string;     // ISO-2, lower case (default "us")
+  limit?: number;       // rows per call (default 100, provider max 100)
   language?: string;    // default "en"
 }
 
@@ -132,83 +141,79 @@ export const placeLabel = (r: GeoRow) => `${r.city}, ${r.region && r.region !== 
 
 ### src/client.ts
 
-Rate-limited RapidAPI client with retries. `search` is the verified path. `nearby` targets the documented
-`nearby.php` endpoint and has not been exercised against a live key yet; treat it as best-effort until you have.
+treg REST client. `search` (city mode, crawl4ai) is verified end to end. `nearby` (grid mode, DataForSEO)
+parses the provider's documented `tasks[0].result[0].items[]` shape.
 
 ```typescript
 import Bottleneck from 'bottleneck';
 import type { SearchParams, NearbyParams, Place } from './types.js';
 
-interface RawItem {
-  place_id?: string; title?: string; name?: string; address?: string; latitude?: number; longitude?: number;
-  rating?: number; reviews?: number; phone?: string; website?: string; types?: string[]; type?: string; category?: string;
-}
-interface RawSearchResponse { data?: RawItem[]; error?: string }
-interface GeocodingResponse { latitude?: number; longitude?: number; error?: string }
+const BASE = 'https://treg.to/call/';
+export const PRICE = { city: 0.00023, grid: 0.002 };
 
 export function domainOf(url?: string): string {
   const m = (url || '').match(/^(?:https?:\/\/)?(?:www\.)?([^/?#:]+)/i);
   return m ? m[1].toLowerCase() : '';
 }
 
-export class GoogleMapsClient {
+export class MapsClient {
   private limiter: Bottleneck;
-  private host = 'maps-data.p.rapidapi.com';
-  constructor(private opts: { apiKey: string; requestsPerSecond?: number; maxRetries?: number }) {
-    this.limiter = new Bottleneck({ maxConcurrent: 1, minTime: Math.floor(1000 / (opts.requestsPerSecond ?? 2)) });
+  /** USD charged so far, from treg's X-Treg-Cost-Micro response header. */
+  spentUsd = 0;
+
+  constructor(private opts: { token: string; requestsPerSecond?: number; maxRetries?: number; maxCostPerCallUsd?: number }) {
+    this.limiter = new Bottleneck({ maxConcurrent: 2, minTime: Math.floor(1000 / (opts.requestsPerSecond ?? 2)) });
   }
 
-  /** Text search: "dentist in Harlem, New York, United States". */
-  async search(p: SearchParams, searchLocation = p.query): Promise<Place[]> {
-    const res = await this.request<RawSearchResponse>('searchmaps.php', {
-      query: p.query, limit: String(p.limit ?? 20), country: (p.country ?? 'us').toLowerCase(), lang: p.language ?? 'en',
-    });
-    if (res.error) throw new Error(`Search failed: ${res.error}`);
-    return this.transform(res.data || [], searchLocation);
-  }
-
-  /** Point search around a coordinate (grid mode). Unverified against a live key. */
-  async nearby(p: NearbyParams): Promise<Place[]> {
-    const res = await this.request<RawSearchResponse>('nearby.php', {
-      query: p.query, lat: String(p.lat), lng: String(p.lng), zoom: String(p.zoom ?? 14),
-      limit: String(p.limit ?? 20), country: (p.country ?? 'us').toLowerCase(), lang: p.language ?? 'en',
-    });
-    if (res.error) throw new Error(`Nearby failed: ${res.error}`);
-    return this.transform(res.data || [], `${p.lat},${p.lng}`);
-  }
-
-  async geocode(query: string, country = 'us'): Promise<{ lat: number; lng: number }> {
-    const res = await this.request<GeocodingResponse>('geocoding.php', { query: `${query}, ${country.toUpperCase()}` });
-    if (!res.latitude || !res.longitude) throw new Error(`Could not geocode: ${query}`);
-    return { lat: res.latitude, lng: res.longitude };
-  }
-
-  private request<T>(endpoint: string, params: Record<string, string>): Promise<T> {
-    return this.limiter.schedule(() => this.withRetry<T>(endpoint, params));
-  }
-
-  private async withRetry<T>(endpoint: string, params: Record<string, string>, attempt = 0): Promise<T> {
-    const url = new URL(`https://${this.host}/${endpoint}`);
-    for (const [k, v] of Object.entries(params)) if (v != null) url.searchParams.set(k, v);
-    try {
-      const res = await fetch(url, { headers: { 'X-RapidAPI-Key': this.opts.apiKey, 'X-RapidAPI-Host': this.host } });
-      if (!res.ok) { const e: any = new Error(`API ${res.status}: ${res.statusText}`); e.statusCode = res.status; throw e; }
-      return (await res.json()) as T;
-    } catch (err: any) {
-      const max = this.opts.maxRetries ?? 3;
-      const retryable = attempt < max && (err.statusCode === 429 || err.statusCode >= 500 || err.code === 'ECONNRESET' || err.code === 'ETIMEDOUT');
-      if (!retryable) throw err;
-      await new Promise(r => setTimeout(r, 1000 * 2 ** attempt));
-      return this.withRetry<T>(endpoint, params, attempt + 1);
-    }
-  }
-
-  private transform(data: RawItem[], searchLocation: string): Place[] {
-    return data.map(i => ({
-      place_id: i.place_id || '', name: i.title || i.name || '', category: i.category || i.type || (i.types || [])[0],
-      address: i.address || '', phone: i.phone, website: i.website, company_domain: domainOf(i.website),
-      rating: i.rating, reviews_count: i.reviews, lat: i.latitude || 0, lng: i.longitude || 0, search_location: searchLocation,
+  /** City mode: "dentist" in "Harlem, New York, United States" (or a postcode, or anything Maps understands). */
+  async search(p: SearchParams, location: string): Promise<Place[]> {
+    const body = await this.post('crawl4ai.google.serp.maps', { query: p.query, location, limit: p.limit ?? 100 });
+    return ((body?.rows as any[]) || []).map(r => ({
+      place_id: r.place_id || r.cid || '', name: r.name || '', category: r.category || (r.categories || [])[0],
+      address: r.address || '', phone: r.phone || undefined, website: r.website || undefined, company_domain: domainOf(r.website),
+      rating: r.rating ?? undefined, reviews_count: r.review_count ?? undefined,
+      lat: r.latitude ?? 0, lng: r.longitude ?? 0, search_location: location,
     }));
+  }
+
+  /** Grid mode: 100 results as seen from one coordinate at zoom 14. */
+  async nearby(p: NearbyParams): Promise<Place[]> {
+    const where = `${p.lat},${p.lng}`;
+    const body = await this.post('dataforseo.x.serp-google-maps-live-advanced', [{
+      keyword: p.query, location_coordinate: `${where},${p.zoom ?? 14}z`, language_code: p.language ?? 'en', depth: p.limit ?? 100,
+    }]);
+    const items: any[] = body?.tasks?.[0]?.result?.[0]?.items ?? [];
+    return items.filter(i => i.place_id).map(i => ({
+      place_id: i.place_id, name: i.title || '', category: i.category,
+      address: i.address || '', phone: i.phone || undefined, website: i.url || (i.domain ? `https://${i.domain}` : undefined),
+      company_domain: domainOf(i.url || i.domain), rating: i.rating?.value, reviews_count: i.rating?.votes_count,
+      lat: i.latitude ?? 0, lng: i.longitude ?? 0, search_location: where,
+    }));
+  }
+
+  private post(endpoint: string, body: unknown): Promise<any> {
+    return this.limiter.schedule(() => this.withRetry(endpoint, body));
+  }
+
+  private async withRetry(endpoint: string, body: unknown, attempt = 0): Promise<any> {
+    const res = await fetch(BASE + endpoint, {
+      method: 'POST',
+      headers: {
+        'X-Treg-Token': this.opts.token,
+        'content-type': 'application/json',
+        'X-Treg-Route-Max-Cost': String(this.opts.maxCostPerCallUsd ?? 0.01),
+      },
+      body: JSON.stringify(body),
+    });
+    const micro = Number(res.headers.get('x-treg-cost-micro') || 0);
+    if (micro) this.spentUsd += micro / 1e6;
+    if (res.ok) return res.json();
+    const text = (await res.text()).slice(0, 300);
+    const retryable = attempt < (this.opts.maxRetries ?? 3) && (res.status === 429 || res.status === 503 || res.status >= 500);
+    if (!retryable) throw new Error(`treg ${res.status} on ${endpoint}: ${text}`);
+    const wait = Number(res.headers.get('retry-after') || 0) * 1000 || 1000 * 2 ** attempt;
+    await new Promise(r => setTimeout(r, Math.min(wait, 30000)));
+    return this.withRetry(endpoint, body, attempt + 1);
   }
 }
 ```
@@ -237,34 +242,35 @@ export async function exportCSV(places: Place[], outputPath: string): Promise<vo
 ### src/index.ts
 
 ```typescript
-import { GoogleMapsClient } from './client.js';
+import { MapsClient, PRICE } from './client.js';
 import { exportCSV } from './csv.js';
 import { resolveArea, byRegion, gridTiles, placeLabel } from './geo.js';
 import type { Place } from './types.js';
 
 const USAGE = `
-Google Maps List Builder (any country)
+Google Maps List Builder (any country, via treg)
 
-  npm run scrape -- --query="dentist" --area="New York, US"            # city + every neighbourhood within 30 km
+  npm run scrape -- --query="dentist" --area="New York, US"            # city + every place in the state within 30 km
   npm run scrape -- --query="dentist" --country=IN --region=Maharashtra --min-pop=500000
-  npm run scrape -- --query="plumber" --cities="Manchester, GB;Leeds, GB;CR0, GB"
+  npm run scrape -- --query="plumber" --cities="Manchester, England, UK;Leeds, UK;CR0, UK"
   npm run scrape -- --query="restaurant" --grid="Pune, IN" --radius-km=10  # exhaustive point search
 
 OPTIONS
   --query=TEXT        Business type (required)
   --area="City, CC"   Resolve a city and sweep everything around it (CC = ISO-2 country)
-  --country=CC        Country for --region / --cities (default us)
+  --country=CC        Country for --region (default us)
   --region=NAME       Sweep a whole state/province (use with --min-pop to keep it cheap)
   --cities=A;B;C      Free-text locations, ';'-separated, exactly as you'd type in Google Maps
   --min-pop=N         Drop places below N people (default 15000)
-  --grid="City, CC"   Grid mode: tiles around the city centre (needs nearby.php on your plan)
+  --grid="City, CC"   Grid mode: tiles around the city centre, 100 rows per tile ($0.002 each)
   --radius-km=N       Grid radius (default 10)
-  --limit=N           Rows per call (default 20)
-  --dry-run           Print the locations and call count, make no API calls
+  --limit=N           Rows per call (default 100)
+  --max-cost=USD      Cap per call, refused by treg above it (default 0.01)
+  --dry-run           Print the locations, call count and cost; make no API calls
   --output=PATH       CSV path (default ./output/results.csv)
 
 ENV
-  RAPIDAPI_KEY        https://rapidapi.com/alexanderxbx/api/maps-data
+  TREG_TOKEN          https://treg.to/app  ($1 free credit; then prepaid, provider prices, 0% markup)
 `;
 
 const arg = (args: string[], k: string) => { const m = args.find(a => a.startsWith(k + '=')); return m ? m.slice(k.length + 1) : undefined; };
@@ -276,17 +282,17 @@ async function main() {
   const query = arg(args, '--query'), area = arg(args, '--area'), grid = arg(args, '--grid');
   const country = (arg(args, '--country') || 'us').toLowerCase();
   const region = arg(args, '--region'), cities = arg(args, '--cities');
-  const minPop = +(arg(args, '--min-pop') || 15000), limit = +(arg(args, '--limit') || 20);
+  const minPop = +(arg(args, '--min-pop') || 15000), limit = +(arg(args, '--limit') || 100);
   const radiusKm = +(arg(args, '--radius-km') || 10), output = arg(args, '--output') || './output/results.csv';
-  const dryRun = args.includes('--dry-run');
+  const maxCost = +(arg(args, '--max-cost') || 0.01), dryRun = args.includes('--dry-run');
   if (!query || !(area || grid || region || cities)) { console.log(USAGE); process.exit(1); }
 
   // Build the job list: either text locations (city mode) or tiles (grid mode).
-  const jobs: { label: string; country: string; tile?: { lat: number; lng: number } }[] = [];
+  const jobs: { label: string; tile?: { lat: number; lng: number } }[] = [];
   if (grid) {
     const { name, cc } = splitCC(grid);
     const res = resolveArea(name, cc); if (!res) throw new Error(`Unknown place: ${grid}`);
-    for (const t of gridTiles(res.centre.lat, res.centre.lng, radiusKm)) jobs.push({ label: `${t.lat},${t.lng}`, country: cc, tile: t });
+    for (const t of gridTiles(res.centre.lat, res.centre.lng, radiusKm)) jobs.push({ label: `${t.lat},${t.lng}`, tile: t });
     console.log(`Grid: ${res.centre.city} centre, ${radiusKm} km radius -> ${jobs.length} tiles`);
   } else {
     if (area) {
@@ -294,32 +300,36 @@ async function main() {
       const res = resolveArea(name, cc); if (!res) throw new Error(`Unknown place: ${area}`);
       const places = res.places.filter(p => p.population >= minPop || p === res.centre);
       console.log(`Area: ${res.centre.city} + ${places.length - 1} places within ${res.radiusKm} km`);
-      for (const p of places) jobs.push({ label: placeLabel(p), country: cc });
+      for (const p of places) jobs.push({ label: placeLabel(p) });
     }
-    if (region) for (const p of byRegion(country, region, minPop)) jobs.push({ label: placeLabel(p), country });
-    if (cities) for (const c of cities.split(';').map(s => s.trim()).filter(Boolean)) jobs.push({ label: c, country });
+    if (region) for (const p of byRegion(country, region, minPop)) jobs.push({ label: placeLabel(p) });
+    if (cities) for (const c of cities.split(';').map(s => s.trim()).filter(Boolean)) jobs.push({ label: c });
   }
   if (!jobs.length) { console.error('No locations resolved.'); process.exit(1); }
 
-  console.log(`"${query}" across ${jobs.length} ${grid ? 'tiles' : 'locations'}${dryRun ? ' (dry run)' : ''}`);
+  const unit = grid ? PRICE.grid : PRICE.city;
+  console.log(`"${query}" across ${jobs.length} ${grid ? 'tiles' : 'locations'} ≈ $${(jobs.length * unit).toFixed(2)}${dryRun ? ' (dry run)' : ''}`);
   if (dryRun) { jobs.forEach((j, i) => console.log(`  ${i + 1}. ${j.label}`)); return; }
 
-  const apiKey = process.env.RAPIDAPI_KEY;
-  if (!apiKey) { console.error('RAPIDAPI_KEY is required'); process.exit(1); }
-  const client = new GoogleMapsClient({ apiKey, requestsPerSecond: 2 });
-  const all: Place[] = []; const start = Date.now();
+  const token = process.env.TREG_TOKEN;
+  if (!token) { console.error('TREG_TOKEN is required (https://treg.to/app)'); process.exit(1); }
+  const client = new MapsClient({ token, requestsPerSecond: 2, maxCostPerCallUsd: maxCost });
+  const all: Place[] = []; const start = Date.now(); let full = 0;
   for (let i = 0; i < jobs.length; i++) {
     const j = jobs[i]; process.stdout.write(`  [${i + 1}/${jobs.length}] ${j.label} `);
     try {
       const rows = j.tile
-        ? await client.nearby({ query, lat: j.tile.lat, lng: j.tile.lng, limit, country: j.country })
-        : await client.search({ query: `${query} in ${j.label}`, limit, country: j.country }, j.label);
-      all.push(...rows); console.log(`${rows.length}${rows.length >= limit ? ' (full page)' : ''}`);
+        ? await client.nearby({ query, lat: j.tile.lat, lng: j.tile.lng, limit })
+        : await client.search({ query, limit }, j.label);
+      all.push(...rows);
+      const saturated = rows.length >= limit; if (saturated) full++;
+      console.log(`${rows.length}${saturated ? ' (full page: more here than one search shows)' : ''}`);
     } catch (err: any) { console.log(`ERROR ${err.message}`); }
   }
   const unique = dedup(all);
   await exportCSV(unique, output);
-  console.log(`\n${all.length} rows, ${unique.length} unique -> ${output} (${((Date.now() - start) / 1000).toFixed(0)}s)`);
+  console.log(`\n${all.length} rows, ${unique.length} unique -> ${output}`);
+  console.log(`${full} saturated ${grid ? 'tiles' : 'places'} · spent $${client.spentUsd.toFixed(4)} · ${((Date.now() - start) / 1000).toFixed(0)}s`);
 }
 
 main().catch(err => { console.error('Fatal:', err.message); process.exit(1); });

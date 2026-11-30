@@ -15,10 +15,14 @@ Give it a business type and a place, anywhere in the world, and get a deduplicat
 business on Google Maps: name, category, address, phone, website, `company_domain`, rating, review count,
 coordinates. Two ways to run it:
 
-- **Local CLI** (Node + RapidAPI Maps Data), the default: runs on your machine, writes a CSV. See
+- **Local CLI** (Node + a treg token), the default: runs on your machine, writes a CSV. See
   `references/core-files.md`.
 - **Web app** (Claude Artifact), optional: pick country → area, press Run, download the CSV. No install, but it
   needs a claude.ai connector named `treg` (one-time setup, see below). See `references/artifact-app.md`.
+
+Both call Google Maps through [treg](https://treg.to), a pay-per-call gateway to scraping providers (0% markup,
+$1 free credit, no provider accounts): crawl4ai for city searches at about $0.00023 per search, DataForSEO for
+grid tiles at $0.002. Other providers are listed in `references/artifact-app.md`.
 
 Both share one place database: `data/cities.csv`, 34,000 GeoNames places with 15,000+ people in 244 countries,
 including neighbourhood-level rows (Harlem, Astoria, Navi Mumbai, Brent). That is what lets "dentists in New
@@ -103,8 +107,8 @@ Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does
 
 1. Resolve the place. `resolveArea("New York", "US")` picks the biggest GeoNames match and returns every place
    within a population-based radius (>5M people → 30 km, >1M → 20 km, else 10 km). Show the count.
-2. Dry-run first and state the cost: `places × $0.00023` (web app / crawl4ai) or `places × your RapidAPI plan`.
-   Grid mode: `tiles × $0.002`. A 10 km grid is ~65 tiles; 30 km is ~600.
+2. Dry-run first and state the cost: `places × $0.00023` in city mode, `tiles × $0.002` in grid mode. A 10 km
+   grid is ~65 tiles; 30 km is ~600. The dry run prints both.
 3. Run. Dedupe by `place_id`. Flag any search that returned a full page (100 rows in city mode): that place has
    more businesses than one query shows, so either add its neighbourhoods or switch to grid mode for it.
 4. Hand over the CSV and the counts: rows fetched, unique businesses, how many have a website / phone.
@@ -164,8 +168,10 @@ mkdir -p src data
   "include": ["src"] }
 ```
 
-Key: a RapidAPI account subscribed to **Maps Data** (https://rapidapi.com/alexanderxbx/api/maps-data), then
-`export RAPIDAPI_KEY=...` or a `.env` line (add `.env` to `.gitignore`).
+Key: a treg account (https://treg.to/app, sign in with GitHub or Google, $1 free credit, then prepaid top-ups).
+Create a token in the dashboard, then `export TREG_TOKEN=trg_live_...` or a `.env` line (add `.env` to
+`.gitignore`). Every call is billed at the provider's own price; a failed call costs nothing; `--max-cost`
+makes treg refuse any single call above the cap.
 
 ### Run
 
@@ -177,12 +183,12 @@ npm run scrape -- --query="dentist" --area="New York, US"
 npm run scrape -- --query="dentist" --country=IN --region=Maharashtra --min-pop=500000
 
 # Hand-picked locations, any format Google Maps understands (postcodes included)
-npm run scrape -- --query="plumber" --cities="Manchester, GB;Leeds, GB;CR0, GB"
+npm run scrape -- --query="plumber" --cities="Manchester, England, UK;Leeds, UK;CR0, UK"
 
-# Exhaustive grid around a city centre (needs nearby.php on your RapidAPI plan)
+# Exhaustive grid around a city centre (DataForSEO via treg, $0.002 per tile)
 npm run scrape -- --query="restaurant" --grid="Pune, IN" --radius-km=10
 
-# See the location list and call count first, no API calls
+# See the location list, call count and cost first, no API calls
 npm run scrape -- --query="dentist" --area="New York, US" --dry-run
 ```
 
@@ -215,8 +221,8 @@ google-maps-list-builder/
 
 ## Tips
 
-- **One query returns at most ~100 businesses** (20 on RapidAPI's basic plan). Coverage comes from the number of
-  places you sweep, not from one big query. "Dentist in New York" alone is 20–100 rows; the area sweep is thousands.
+- **One query returns at most ~100 businesses.** Coverage comes from the number of places you sweep, not from
+  one big query. "Dentist in New York" alone is 20–100 rows; the area sweep is thousands.
 - **Dedupe by `place_id`.** Neighbouring places return the same businesses; the tools do this for you.
 - **Filter on `category`**, not on the query. Searching "restaurant" also returns bars and cafés.
 - **Narrow categories beat broad ones.** "Cosmetic dentist" finds a different, smaller set than "dentist"; run

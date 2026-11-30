@@ -46,9 +46,10 @@ and nothing else breaks.
 
 ## Without treg
 
-The CLI in `references/core-files.md` uses RapidAPI Maps Data. Any of these also return Google Maps businesses by
-query + location and can replace the two endpoints above (swap the `endpoint_id` / request shape in the page, or
-call them from the CLI):
+The CLI in `references/core-files.md` calls the same two endpoints over treg's REST API (`POST
+https://treg.to/call/<endpoint-id>`, header `X-Treg-Token`). If you would rather hold your own provider account,
+any of these return Google Maps businesses by query + location; swap the endpoint and request shape in
+`src/client.ts` (or in the page's `buildJobs`) and keep everything else:
 
 | Provider | Notes |
 |---|---|
@@ -56,7 +57,7 @@ call them from the CLI):
 | SerpAPI Google Maps | $0.015 per search, 20 per page, very reliable |
 | DataForSEO SERP Maps Live (direct) | $0.002 per call, 100 per call, `location_coordinate` for grids |
 | Serper.dev Maps | $0.003 per call |
-| RapidAPI Maps Data | pay per request, text search; the CLI default |
+| RapidAPI Maps Data (`searchmaps.php`) | pay per request, 20 per search; what v1 of this skill used |
 
 ## Self-hosted UI (Express, optional)
 
@@ -70,7 +71,7 @@ npm install express && npm install -D @types/express
 
 ```typescript
 import express from 'express';
-import { GoogleMapsClient } from './client.js';
+import { MapsClient } from './client.js';
 import { resolveArea, placeLabel } from './geo.js';
 import { exportCSV } from './csv.js';
 import { tmpdir } from 'os';
@@ -79,7 +80,7 @@ import { readFile, unlink } from 'fs/promises';
 
 const app = express();
 app.use(express.urlencoded({ extended: true }));
-const client = new GoogleMapsClient({ apiKey: process.env.RAPIDAPI_KEY!, requestsPerSecond: 2 });
+const client = new MapsClient({ token: process.env.TREG_TOKEN!, requestsPerSecond: 2 });
 
 app.get('/', (_req, res) => res.send(`<!DOCTYPE html><html><body style="font-family:sans-serif;max-width:600px;margin:40px auto">
 <h1>Maps List Builder</h1><form method="POST" action="/scrape">
@@ -93,7 +94,7 @@ app.post('/scrape', async (req, res) => {
   if (!area) return res.status(400).send('Unknown place');
   const all = [];
   for (const p of area.places) {
-    try { all.push(...await client.search({ query: `${req.body.query} in ${placeLabel(p)}`, limit: 20, country: cc }, placeLabel(p))); } catch {}
+    try { all.push(...await client.search({ query: req.body.query, limit: 100 }, placeLabel(p))); } catch {}
   }
   const seen = new Set<string>();
   const unique = all.filter(p => !seen.has(p.place_id) && seen.add(p.place_id));
@@ -109,4 +110,4 @@ app.listen(+(process.env.PORT || 3000), () => console.log('http://localhost:3000
 ```
 
 Add `"serve": "tsx src/server.ts"` to `package.json` scripts. Deploys anywhere Node runs (Railway, Render, Fly.io,
-Docker `node:20-slim`); set `RAPIDAPI_KEY` as an environment variable there.
+Docker `node:20-slim`); set `TREG_TOKEN` as an environment variable there.
