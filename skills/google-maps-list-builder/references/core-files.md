@@ -141,8 +141,10 @@ export const placeLabel = (r: GeoRow) => `${r.city}, ${r.region && r.region !== 
 
 ### src/client.ts
 
-treg REST client. `search` (city mode, crawl4ai) is verified end to end. `nearby` (grid mode, DataForSEO)
-parses the provider's documented `tasks[0].result[0].items[]` shape.
+treg REST client. Both paths are verified against live responses (1 Dec 2026): `search` (city mode, crawl4ai)
+returns `rows[]`; `nearby` (grid mode, DataForSEO) returns `tasks[0].result[0].items[]` of type `maps_search`,
+with `rating` null for unreviewed listings and the country inferred from the coordinates. A tile also returns
+the odd off-category listing (a recruiter at a dental address, in our test), which `--category` removes.
 
 ```typescript
 import Bottleneck from 'bottleneck';
