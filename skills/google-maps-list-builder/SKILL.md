@@ -76,10 +76,22 @@ Every one of those five neighbourhood searches came back full, so each has more 
 the full 113-place sweep (about $0.03) lands in the thousands, and grid mode would go further. A direct query
 costs the same $0.00023 and stops at 100.
 
-**Example, dense category:** "restaurant" in London. City mode: London resolves to 157 places in England within
-30 km, 157 searches, about $0.04, each capped at 100, so up to 15,700 rows before dedup and most central places
-saturated. Grid mode at 10 km: 69 tiles at $0.002, about $0.14, 100 per tile with the saturated ones flagged;
-shrink the radius or re-run those for the rest.
+**Example, both modes on one city (measured 1 Dec 2026, "dentist", Pune, India):**
+
+| Run | Calls | Rows | Unique | Cost | Time |
+|---|---|---|---|---|---|
+| City mode: Pune + 7 places within 20 km | 8 | 618 | 517 | $0.0016 | 64 s |
+| Grid mode: 5 km radius, 2.2 km tiles | 21 | 2,100 | 853 | $0.042 | 280 s |
+| Both merged | 29 | | 1,193 | $0.044 | |
+
+Only 177 businesses appeared in both, so the two modes are complementary, not substitutes: city mode reaches
+the suburbs, grid mode digs into the centre. All 21 tiles came back full, so even 853 is a floor for central
+Pune; the next step is `--tile-km=1.1` (about 80 tiles, $0.16). Field completeness was the same in both: 60–63%
+had a website, 93–94% a phone, 96–97% a rating.
+
+**Example, dense category:** "restaurant" in London. City mode: 157 places in England within 30 km, 157
+searches, about $0.04, most central places saturated. Grid mode at 10 km: 69 tiles at $0.002, about $0.14;
+expect the central tiles to be full, then re-run those with 1.1 km tiles.
 
 ## How this fits in the cold email flow
 
@@ -115,8 +127,9 @@ Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does
    within a population-based radius (>5M people → 30 km, >1M → 20 km, else 10 km). Show the count.
 2. Dry-run first and state the cost: `places × $0.00023` in city mode, `tiles × $0.002` in grid mode. A 10 km
    grid is ~65 tiles; 30 km is ~600. The dry run prints both.
-3. Run. Dedupe by `place_id`. Flag any search that returned a full page (100 rows in city mode): that place has
-   more businesses than one query shows, so either add its neighbourhoods or switch to grid mode for it.
+3. Run. Dedupe by `place_id`. Flag any search that returned a full page (100 rows): that place or tile has more
+   businesses than one query shows. City mode: add grid mode for the centre. Grid mode: re-run with smaller
+   tiles (`--tile-km=1.1`). For a complete list of a dense city, run both modes and merge on `place_id`.
 4. Hand over the CSV and the counts: rows fetched, unique businesses, how many have a website / phone.
 5. Then the required qualification step.
 
@@ -197,8 +210,9 @@ npm run scrape -- --query="dentist" --country=IN --region=Maharashtra --min-pop=
 # Hand-picked locations, any format Google Maps understands (postcodes included)
 npm run scrape -- --query="plumber" --cities="Manchester, England, UK;Leeds, UK;CR0, UK"
 
-# Exhaustive grid around a city centre (DataForSEO via treg, $0.002 per tile)
+# Exhaustive grid around a city centre (DataForSEO via treg, $0.002 per tile); 1.1 km tiles when they come back full
 npm run scrape -- --query="restaurant" --grid="Pune, IN" --radius-km=10
+npm run scrape -- --query="restaurant" --grid="Pune, IN" --radius-km=5 --tile-km=1.1
 
 # See the location list, call count and cost first, no API calls
 npm run scrape -- --query="dentist" --area="New York, US" --dry-run
@@ -245,8 +259,8 @@ google-maps-list-builder/
 - **Filter on `category`**, not on the query. Searching "restaurant" also returns bars and cafés.
 - **Narrow categories beat broad ones.** "Cosmetic dentist" finds a different, smaller set than "dentist"; run
   both and dedupe if the ICP is specific.
-- **Grid mode saturation:** a tile that returns 100 rows has more; shrink the radius or re-run that tile at a
-  smaller step. The web app flags these.
+- **Grid mode saturation:** a tile that returns 100 rows has more. Shrinking the radius does not help; smaller
+  tiles do: `--tile-km=1.1` (zoom 15) quadruples the tile count and the cost. Both runners flag full tiles.
 - **A place that returns 0 rows** is usually a provider miss, not an empty town (crawl4ai's hit rate is about
   94%). Re-run that one place; it costs a fraction of a cent. In our Pune test one suburb returned 0 on the
   first pass and 70 on the second.

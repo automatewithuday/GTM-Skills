@@ -112,9 +112,14 @@ tr.example td { color: var(--muted); }
         <label>Rows per place <select id="limit"><option>20</option><option>50</option><option selected>100</option></select></label>
         <label>Cap per call (USD) <input id="cap" type="number" value="0.01" step="0.005" min="0.001"></label>
       </div>
-      <div class="row" id="gridopts" hidden>
-        <label>Radius from centre (km) <input id="radius" type="number" value="10" min="1" max="60"></label>
-        <label>Cap per call (USD) <input id="capg" type="number" value="0.01" step="0.005" min="0.001"></label>
+      <div id="gridopts" hidden>
+        <div class="row">
+          <label>Radius from centre (km) <input id="radius" type="number" value="10" min="1" max="60"></label>
+          <label>Tile size (km) <small>2.2 default; 1.1 for dense cities</small><input id="tile" type="number" value="2.2" min="0.5" max="5" step="0.1"></label>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <label>Cap per call (USD) <input id="capg" type="number" value="0.01" step="0.005" min="0.001"></label>
+        </div>
       </div>
       <div class="estimate" id="estimate" style="margin-top:12px">0 calls · ≈ $0.00</div>
       <div class="actions" style="margin-top:12px">
@@ -183,9 +188,10 @@ function resolveArea(rows, name, country) {
     .sort(function (a, b) { return +b.population - +a.population; });
   return { centre: centre, radiusKm: radius, places: places };
 }
-// Square tiles at zoom 14 (about 2.4 km wide at the equator); 2.2 km step gives a little overlap. Only tiles inside the circle.
-function gridTiles(lat, lng, radiusKm) {
-  var step = 2.2, dLat = step / 111, dLng = step / (111 * Math.cos(lat * Math.PI / 180)), tiles = [], n = Math.ceil(radiusKm / step);
+// Square tiles inside a circle. 2.2 km step matches zoom 14 (about 2.4 km wide) with a little overlap; 1.1 km matches zoom 15 for dense cities.
+function zoomForStep(stepKm) { return stepKm <= 0.7 ? 16 : stepKm <= 1.4 ? 15 : 14; }
+function gridTiles(lat, lng, radiusKm, stepKm) {
+  var step = stepKm || 2.2, dLat = step / 111, dLng = step / (111 * Math.cos(lat * Math.PI / 180)), tiles = [], n = Math.ceil(radiusKm / step);
   for (var i = -n; i <= n; i++) for (var j = -n; j <= n; j++) {
     var la = lat + i * dLat, ln = lng + j * dLng;
     if (haversineKm(lat, lng, la, ln) <= radiusKm) tiles.push({ lat: +la.toFixed(5), lng: +ln.toFixed(5) });
@@ -296,9 +302,10 @@ function toCSV(records) { return [CSV_HEADERS.join(',')].concat(records.map(func
     var q = $('query').value.trim(), extra = $('extra').value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean);
     if (mode === 'grid') {
       var c = centreRow(); if (!c) return [];
-      return gridTiles(+c.lat, +c.lng, +$('radius').value || 10).map(function (t) {
+      var step = +$('tile').value || 2.2, zoom = zoomForStep(step);
+      return gridTiles(+c.lat, +c.lng, +$('radius').value || 10, step).map(function (t) {
         return { mode: 'grid', label: t.lat + ',' + t.lng, endpoint_id: 'dataforseo.x.serp-google-maps-live-advanced',
-          params: [{ keyword: q, location_coordinate: t.lat + ',' + t.lng + ',14z', language_code: 'en', depth: 100 }], cap: +$('capg').value || 0.01 };
+          params: [{ keyword: q, location_coordinate: t.lat + ',' + t.lng + ',' + zoom + 'z', language_code: 'en', depth: 100 }], cap: +$('capg').value || 0.01 };
       });
     }
     var locs = selectedPlaces().map(placeLabel).concat(extra), lim = +$('limit').value || 100;
@@ -365,7 +372,7 @@ function toCSV(records) { return [CSV_HEADERS.join(',')].concat(records.map(func
     await Promise.all([worker(), worker()]);
     running = false; $('run').disabled = false; $('stop').disabled = true; $('bar').style.width = '100%';
     var satCount = jobs.filter(function (j) { return j.saturated; }).length;
-    $('status').textContent = 'Done: ' + done + ' ok, ' + failed + ' failed · ' + unique.length + ' unique businesses' + (satCount ? ' · ' + satCount + ' saturated tiles (shrink the radius or re-run those areas)' : '');
+    $('status').textContent = 'Done: ' + done + ' ok, ' + failed + ' failed · ' + unique.length + ' unique businesses' + (satCount ? ' · ' + satCount + ' saturated tiles (re-run with a smaller tile size, e.g. 1.1 km)' : '');
     if (lastErr && failed) { var x = explainError(lastErr); notice(x[0], x[1]); }
     render();
   }
@@ -403,7 +410,7 @@ function toCSV(records) { return [CSV_HEADERS.join(',')].concat(records.map(func
   $('modeCity').onclick = function () { setMode('city'); }; $('modeGrid').onclick = function () { setMode('grid'); };
   $('country').onchange = function () { store('country', $('country').value); fillRegions(); recomputePlaces(); };
   ['area', 'region', 'minpop'].forEach(function (id) { $(id).addEventListener('input', recomputePlaces); });
-  ['extra', 'limit', 'radius', 'query'].forEach(function (id) { $(id).addEventListener('input', updateEstimate); });
+  ['extra', 'limit', 'radius', 'tile', 'query'].forEach(function (id) { $(id).addEventListener('input', updateEstimate); });
   $('places').addEventListener('change', updateEstimate);
   $('all').onclick = function (e) { e.preventDefault(); document.querySelectorAll('#places input').forEach(function (i) { i.checked = true; }); updateEstimate(); };
   $('none').onclick = function (e) { e.preventDefault(); document.querySelectorAll('#places input').forEach(function (i) { i.checked = false; }); updateEstimate(); };

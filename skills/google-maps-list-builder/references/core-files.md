@@ -124,9 +124,12 @@ export function byRegion(country: string, region: string, minPop = 0): GeoRow[] 
   return loadPlaces().filter(x => x.country === c && x.region.toLowerCase() === r && x.population >= minPop);
 }
 
-/** Square tiles at zoom 14 inside a circle; 2.2 km step gives slight overlap. */
-export function gridTiles(lat: number, lng: number, radiusKm: number): { lat: number; lng: number }[] {
-  const step = 2.2, dLat = step / 111, dLng = step / (111 * Math.cos((lat * Math.PI) / 180));
+/** Zoom level that roughly matches a tile width: 2.2 km -> 14, 1.1 km -> 15, 0.55 km -> 16. */
+export const zoomForStep = (stepKm: number) => (stepKm <= 0.7 ? 16 : stepKm <= 1.4 ? 15 : 14);
+
+/** Square tiles inside a circle. 2.2 km step (zoom 14) with slight overlap by default; 1.1 km for dense cities. */
+export function gridTiles(lat: number, lng: number, radiusKm: number, step = 2.2): { lat: number; lng: number }[] {
+  const dLat = step / 111, dLng = step / (111 * Math.cos((lat * Math.PI) / 180));
   const n = Math.ceil(radiusKm / step), tiles: { lat: number; lng: number }[] = [];
   for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++) {
     const la = lat + i * dLat, ln = lng + j * dLng;
@@ -260,7 +263,7 @@ export async function exportCSV(places: Place[], outputPath: string): Promise<vo
 ```typescript
 import { MapsClient, PRICE } from './client.js';
 import { exportCSV } from './csv.js';
-import { resolveArea, byRegion, gridTiles, placeLabel } from './geo.js';
+import { resolveArea, byRegion, gridTiles, zoomForStep, placeLabel } from './geo.js';
 import type { Place } from './types.js';
 
 const USAGE = `
@@ -280,6 +283,7 @@ OPTIONS
   --min-pop=N         Drop places below N people (default 15000)
   --grid="City, CC"   Grid mode: tiles around the city centre, 100 rows per tile ($0.002 each)
   --radius-km=N       Grid radius (default 10)
+  --tile-km=N         Grid tile size (default 2.2 = zoom 14; use 1.1 when tiles come back full)
   --limit=N           Rows per call (default 100)
   --max-cost=USD      Cap per call, refused by treg above it (default 0.01)
   --dry-run           Print the locations, call count and cost; make no API calls
@@ -328,7 +332,7 @@ async function main() {
   const country = (arg(args, '--country') || 'us').toLowerCase();
   const region = arg(args, '--region'), cities = arg(args, '--cities');
   const minPop = +(arg(args, '--min-pop') || 15000), limit = +(arg(args, '--limit') || 100);
-  const radiusKm = +(arg(args, '--radius-km') || 10), output = arg(args, '--output') || './output/results.csv';
+  const radiusKm = +(arg(args, '--radius-km') || 10), tileKm = +(arg(args, '--tile-km') || 2.2), output = arg(args, '--output') || './output/results.csv';
   const maxCost = +(arg(args, '--max-cost') || 0.01), dryRun = args.includes('--dry-run');
   const filters: Filters = {
     minRating: +(arg(args, '--min-rating') || 0), maxRating: +(arg(args, '--max-rating') || 0), minReviews: +(arg(args, '--min-reviews') || 0),
@@ -341,8 +345,8 @@ async function main() {
   if (grid) {
     const { name, cc } = splitCC(grid);
     const res = resolveArea(name, cc); if (!res) throw new Error(`Unknown place: ${grid}`);
-    for (const t of gridTiles(res.centre.lat, res.centre.lng, radiusKm)) jobs.push({ label: `${t.lat},${t.lng}`, tile: t });
-    console.log(`Grid: ${res.centre.city} centre, ${radiusKm} km radius -> ${jobs.length} tiles`);
+    for (const t of gridTiles(res.centre.lat, res.centre.lng, radiusKm, tileKm)) jobs.push({ label: `${t.lat},${t.lng}`, tile: t });
+    console.log(`Grid: ${res.centre.city} centre, ${radiusKm} km radius, ${tileKm} km tiles (zoom ${zoomForStep(tileKm)}) -> ${jobs.length} tiles`);
   } else {
     if (area) {
       const { name, cc } = splitCC(area);
@@ -368,7 +372,7 @@ async function main() {
     const j = jobs[i]; process.stdout.write(`  [${i + 1}/${jobs.length}] ${j.label} `);
     try {
       const rows = j.tile
-        ? await client.nearby({ query, lat: j.tile.lat, lng: j.tile.lng, limit })
+        ? await client.nearby({ query, lat: j.tile.lat, lng: j.tile.lng, zoom: zoomForStep(tileKm), limit })
         : await client.search({ query, limit }, j.label);
       all.push(...rows);
       const saturated = rows.length >= limit; if (saturated) full++;
@@ -380,6 +384,7 @@ async function main() {
   await exportCSV(kept, output);
   console.log(`\n${all.length} rows, ${unique.length} unique, ${kept.length} after filters -> ${output}`);
   console.log(`${full} saturated ${grid ? 'tiles' : 'places'} · spent $${client.spentUsd.toFixed(4)} · ${((Date.now() - start) / 1000).toFixed(0)}s`);
+  if (grid && full > jobs.length / 2) console.log(`Most tiles were full: re-run with --tile-km=${(tileKm / 2).toFixed(2)} to see what they hide.`);
 }
 
 main().catch(err => { console.error('Fatal:', err.message); process.exit(1); });

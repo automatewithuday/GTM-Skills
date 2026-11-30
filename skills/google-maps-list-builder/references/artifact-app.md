@@ -23,7 +23,8 @@ and wait for them to confirm. Creating a connector is the person's own account c
 | Grid (exhaustive) | `dataforseo.x.serp-google-maps-live-advanced` | $0.002 | 100 businesses as seen from one coordinate at zoom 14 |
 
 Rough costs: "dentist" across New York City, its neighbourhoods and nearby towns (113 places) ≈ $0.03. A 10 km grid ≈ 65 tiles ≈ $0.13;
-30 km ≈ 600 tiles ≈ $1.20. The page shows the estimate before you press Run and a per-call spend cap.
+30 km ≈ 600 tiles ≈ $1.20; halving the tile size (1.1 km, for dense centres) quadruples both. The page shows
+the estimate before you press Run and a per-call spend cap.
 
 ## Publishing it (what Claude does when you ask)
 

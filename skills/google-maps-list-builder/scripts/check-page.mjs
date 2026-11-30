@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const html = readFileSync(join(root, 'assets/maps-list-builder.html'), 'utf8');
 const src = html.match(/<script id="lib">([\s\S]*?)<\/script>/)[1];
-const lib = new Function(src + '; return { parseCSV, resolveArea, gridTiles, normalizeRow, dedup, toCSV, domainOf, extractRows, placeLabel, applyFilters };')();
+const lib = new Function(src + '; return { parseCSV, resolveArea, gridTiles, zoomForStep, normalizeRow, dedup, toCSV, domainOf, extractRows, placeLabel, applyFilters };')();
 
 const geo = lib.parseCSV(readFileSync(join(root, 'data/cities.csv'), 'utf8'));
 assert.ok(geo.length > 30000, 'cities.csv loads');
@@ -23,6 +23,8 @@ assert.equal(lib.placeLabel(ny.centre), 'New York City, New York, United States'
 
 const tiles = lib.gridTiles(53.48, -2.24, 5);
 assert.ok(tiles.length > 10 && tiles.length < 40, `grid 5 km -> ${tiles.length} tiles`);
+assert.ok(lib.gridTiles(53.48, -2.24, 5, 1.1).length > 3 * tiles.length, 'half-size tiles give ~4x the count');
+assert.equal(lib.zoomForStep(2.2), 14); assert.equal(lib.zoomForStep(1.1), 15);
 
 const c4 = { name: 'A', address: 'x', phone: '1', website: 'https://www.example.co.uk/?utm=1', rating: 4.5, review_count: 10, place_id: 'p1', latitude: 1, longitude: 2, category: 'Dentist', url: 'https://maps/p1' };
 const d4 = { type: 'maps_search', title: 'B', address: 'y', phone: '2', url: 'http://foo.com', domain: 'foo.com', rating: { value: 4, votes_count: 7 }, place_id: 'p2', latitude: 3, longitude: 4, category: 'Dentist' };
