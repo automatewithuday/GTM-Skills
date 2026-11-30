@@ -174,8 +174,14 @@ mkdir -p src data
   "include": ["src"] }
 ```
 
-Key: a treg account (https://treg.to/app, sign in with GitHub or Google, $1 free credit, then prepaid top-ups).
-Create a token in the dashboard, then `export TREG_TOKEN=trg_live_...` or a `.env` line (add `.env` to
+Credentials: a treg account (https://treg.to/app, sign in with GitHub or Google, $1 free credit, then prepaid
+top-ups). Either install the treg CLI and log in once, after which the scraper needs no token at all:
+
+```bash
+curl -fsSL https://treg.to/install.sh | sh && treg login
+```
+
+or create a token in the dashboard and `export TREG_TOKEN=trg_live_...` (or a `.env` line; add `.env` to
 `.gitignore`). Every call is billed at the provider's own price; a failed call costs nothing; `--max-cost`
 makes treg refuse any single call above the cap.
 
@@ -241,6 +247,9 @@ google-maps-list-builder/
   both and dedupe if the ICP is specific.
 - **Grid mode saturation:** a tile that returns 100 rows has more; shrink the radius or re-run that tile at a
   smaller step. The web app flags these.
+- **A place that returns 0 rows** is usually a provider miss, not an empty town (crawl4ai's hit rate is about
+  94%). Re-run that one place; it costs a fraction of a cent. In our Pune test one suburb returned 0 on the
+  first pass and 70 on the second.
 - **Under 200 businesses?** Your query + place is too narrow. Widen before enriching.
 
 ## What to do next

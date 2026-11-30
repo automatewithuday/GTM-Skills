@@ -148,8 +148,11 @@ the odd off-category listing (a recruiter at a dental address, in our test), whi
 
 ```typescript
 import Bottleneck from 'bottleneck';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import type { SearchParams, NearbyParams, Place } from './types.js';
 
+const run = promisify(execFile);
 const BASE = 'https://treg.to/call/';
 export const PRICE = { city: 0.00023, grid: 0.002 };
 
@@ -163,7 +166,8 @@ export class MapsClient {
   /** USD charged so far, from treg's X-Treg-Cost-Micro response header. */
   spentUsd = 0;
 
-  constructor(private opts: { token: string; requestsPerSecond?: number; maxRetries?: number; maxCostPerCallUsd?: number }) {
+  /** `token` is TREG_TOKEN for the REST API. Leave it undefined to go through the logged-in `treg` CLI instead. */
+  constructor(private opts: { token?: string; requestsPerSecond?: number; maxRetries?: number; maxCostPerCallUsd?: number }) {
     this.limiter = new Bottleneck({ maxConcurrent: 2, minTime: Math.floor(1000 / (opts.requestsPerSecond ?? 2)) });
   }
 
@@ -194,14 +198,24 @@ export class MapsClient {
   }
 
   private post(endpoint: string, body: unknown): Promise<any> {
-    return this.limiter.schedule(() => this.withRetry(endpoint, body));
+    return this.limiter.schedule(() => (this.opts.token ? this.withRetry(endpoint, body) : this.viaCli(endpoint, body)));
+  }
+
+  /** No token: the treg CLI (`treg login`) holds the credential. `treg --json call` prints {result, _treg:{http_status, charged_micro}}. */
+  private async viaCli(endpoint: string, body: unknown): Promise<any> {
+    const args = ['--json', 'call', endpoint, '--method', 'POST', '--data', JSON.stringify(body), '-H', `X-Treg-Route-Max-Cost: ${this.opts.maxCostPerCallUsd ?? 0.01}`];
+    const { stdout } = await run('treg', args, { maxBuffer: 64 * 1024 * 1024 });
+    const out = JSON.parse(stdout);
+    if (out._treg?.charged_micro) this.spentUsd += out._treg.charged_micro / 1e6;
+    if (out._treg?.http_status >= 400) throw new Error(`treg ${out._treg.http_status} on ${endpoint}: ${JSON.stringify(out.result).slice(0, 300)}`);
+    return out.result;
   }
 
   private async withRetry(endpoint: string, body: unknown, attempt = 0): Promise<any> {
     const res = await fetch(BASE + endpoint, {
       method: 'POST',
       headers: {
-        'X-Treg-Token': this.opts.token,
+        'X-Treg-Token': this.opts.token!,
         'content-type': 'application/json',
         'X-Treg-Route-Max-Cost': String(this.opts.maxCostPerCallUsd ?? 0.01),
       },
@@ -282,6 +296,7 @@ FILTERS (applied after the fetch, before the CSV; they cost nothing)
 
 ENV
   TREG_TOKEN          https://treg.to/app  ($1 free credit; then prepaid, provider prices, 0% markup)
+                      Or leave it unset and run \`treg login\` once (curl -fsSL https://treg.to/install.sh | sh)
 `;
 
 const arg = (args: string[], k: string) => { const m = args.find(a => a.startsWith(k + '=')); return m ? m.slice(k.length + 1) : undefined; };
@@ -346,7 +361,7 @@ async function main() {
   if (dryRun) { jobs.forEach((j, i) => console.log(`  ${i + 1}. ${j.label}`)); return; }
 
   const token = process.env.TREG_TOKEN;
-  if (!token) { console.error('TREG_TOKEN is required (https://treg.to/app)'); process.exit(1); }
+  if (!token) console.log('No TREG_TOKEN set: calling through the treg CLI (run `treg login` once; install: curl -fsSL https://treg.to/install.sh | sh)');
   const client = new MapsClient({ token, requestsPerSecond: 2, maxCostPerCallUsd: maxCost });
   const all: Place[] = []; const start = Date.now(); let full = 0;
   for (let i = 0; i < jobs.length; i++) {
