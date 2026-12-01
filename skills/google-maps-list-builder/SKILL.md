@@ -101,8 +101,10 @@ Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does
 
 1. Run this skill → CSV of businesses with `company_domain`
 2. **Run [`/icp-prompt-builder`](../icp-prompt-builder/SKILL.md) on a sample of 50** (required, below)
-3. Run [`/blitz-list-builder`](../blitz-list-builder/SKILL.md) with the filtered CSV → owners / managers
-4. Run `/email-waterfall` → fills in missing emails
+3. Run [`/local-contact-finder`](../local-contact-finder/SKILL.md) on the filtered CSV → published inbox (info@)
+   plus owner name, email and phone, verified (measured: 70% of 50 Austin plumbers got a verified email for $0.44)
+4. Optional: [`/blitz-list-builder`](../blitz-list-builder/SKILL.md) then `/email-waterfall` for the rows still
+   without a person, when the offer needs a named buyer
 5. Run [`/cold-email-starter-kit`](../cold-email-starter-kit/SKILL.md)'s `smartlead-add-leads.ts` → Smartlead
 
 ## How to apply this skill
@@ -284,12 +286,13 @@ google-maps-list-builder/
 ## What to do next
 
 **Run [`/icp-prompt-builder`](../icp-prompt-builder/SKILL.md)** on a 50-business sample. Then
-[`/blitz-list-builder`](../blitz-list-builder/SKILL.md) with the filtered domains to find owner contacts, then
-`/email-waterfall`, then [`/list-quality-scorecard`](../list-quality-scorecard/SKILL.md) to grade.
+[`/local-contact-finder`](../local-contact-finder/SKILL.md) on the filtered CSV for the published inbox and owner
+contacts, then [`/list-quality-scorecard`](../list-quality-scorecard/SKILL.md) to grade.
 
 ## Related skills
 
 - [`/icp-prompt-builder`](../icp-prompt-builder/SKILL.md) — required qualification pass
-- [`/blitz-list-builder`](../blitz-list-builder/SKILL.md) — owner contacts at each business
-- `/email-waterfall` — fill missing emails
+- [`/local-contact-finder`](../local-contact-finder/SKILL.md) — published inbox + owner contacts, verified (the next step)
+- [`/blitz-list-builder`](../blitz-list-builder/SKILL.md) — owner contacts at each business (alternative)
+- `/email-waterfall` — fill missing emails for rows that already have a person
 - [`/list-quality-scorecard`](../list-quality-scorecard/SKILL.md) — grade the final list
