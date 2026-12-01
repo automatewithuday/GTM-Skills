@@ -97,15 +97,36 @@ expect the central tiles to be full, then re-run those with 1.1 km tiles.
 
 ## How this fits in the cold email flow
 
-Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does NOT give you PEOPLE.
+Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does NOT give you PEOPLE or EMAILS,
+and a Maps row cannot go straight into `/email-waterfall`, which needs a person's name or LinkedIn URL. The step
+in between is [`/local-contact-finder`](../local-contact-finder/SKILL.md).
 
-1. Run this skill → CSV of businesses with `company_domain`
-2. **Run [`/icp-prompt-builder`](../icp-prompt-builder/SKILL.md) on a sample of 50** (required, below)
-3. Run [`/local-contact-finder`](../local-contact-finder/SKILL.md) on the filtered CSV → published inbox (info@)
-   plus owner name, email and phone, verified (measured: 70% of 50 Austin plumbers got a verified email for $0.44)
-4. Optional: [`/blitz-list-builder`](../blitz-list-builder/SKILL.md) then `/email-waterfall` for the rows still
-   without a person, when the offer needs a named buyer
-5. Run [`/cold-email-starter-kit`](../cold-email-starter-kit/SKILL.md)'s `smartlead-add-leads.ts` → Smartlead
+1. Run this skill → CSV of businesses with `company_domain` (60–63% of rows have a website, 93–94% a phone).
+2. **Run [`/icp-prompt-builder`](../icp-prompt-builder/SKILL.md) on a sample of 50** (required, below). Drop
+   chains and franchises here if the GTM excludes them: they are the rows that cost money in step 3 and return a
+   manager in another city.
+3. Run [`/local-contact-finder`](../local-contact-finder/SKILL.md) on the filtered CSV. Per domain, cheapest
+   first: QuickEnrich's free contact finder (their crawl of the site's published email), a plain fetch of the
+   home, contact and about pages, crawl4ai for sites the plain fetch could not read, then QuickEnrich Domain
+   Search with owner titles, then Filtrat verification on every address. Output adds `generic_email`,
+   `owner_first_name`, `owner_email`, `owner_phone` and a status per email. For a one-truck shop the generic inbox
+   *is* the owner's inbox, so it is the primary contact; the owner lookup runs only where no inbox was published
+   (`--owners=auto`, the default).
+4. Optional: [`/blitz-list-builder`](../blitz-list-builder/SKILL.md) then `/email-waterfall` for rows that still
+   need a named buyer (multi-location groups where someone screens info@).
+5. Split by status. `verified` rows go to [`/cold-email-starter-kit`](../cold-email-starter-kit/SKILL.md)'s
+   `smartlead-add-leads.ts` → Smartlead, addressed to the business by name on generic inboxes and by first name on
+   owner emails. `catch_all` and `unknown` go to a call or LinkedIn track. Rows with no website keep their phone.
+
+Measured, 1 Dec 2026:
+
+| List | Rows | Verified inbox | Owner email | Rows with a verified email | Spend | Time |
+|---|---|---|---|---|---|---|
+| Austin plumbers (US), `--owners=all` | 50 | 23 (46%) | 21 found, 18 verified | 35 (70%) | $0.44 | 3 min |
+| Pune dentists (IN), `--owners=auto` | 976 (522 usable sites) | 253 (48% of sites) | 0 | 253 (26% of rows) | $0.05 | 7 min |
+
+Outside the US the people databases are thin, so the owner stage misses at no charge and the inbox stages carry
+the list; in Pune 210 of the 253 verified inboxes were Gmail addresses the clinic published itself.
 
 ## How to apply this skill
 
@@ -140,7 +161,7 @@ Google Maps gives you COMPANIES (name, domain, phone, address, ratings). It does
    suburbs with their own dense centre; add `--grid="Suburb, CC"` for those.
 4. Apply the person's exclusions as filter flags, hand over the CSV and the counts: rows fetched, unique
    businesses, share with website and phone, spend.
-5. Then the required qualification step.
+5. Then the required qualification step, then `/local-contact-finder` for emails.
 
 Cheaper variants when the person says so: `--no-grid` (city sweep only, cents), `--no-refine`, `--region`
 for a whole state, `--cities` for a hand-typed list.
@@ -153,8 +174,11 @@ and what was still saturated.
 **Do not skip this.** Google Maps will happily return 4,000 "dentists in New York", and most won't match the
 real ICP (chains, hospitals, closed practices). Before paying for enrichment, sample ~50 results and run
 [`/icp-prompt-builder`](../icp-prompt-builder/SKILL.md): evaluate 10, correct, refine, repeat until two rounds
-need no corrections, then apply the prompt to the rest. Owner-finding and email waterfall cost $0.10–$0.30 per
-contact; on 4,000 businesses that is $400–$1,200, and qualifying first saves 50–80% of it.
+need no corrections, then apply the prompt to the rest. `/local-contact-finder` is cheap (about a cent per US
+row with owner lookup on every row, near zero outside the US), but the expensive rows are exactly the ones
+qualification removes: chains and franchises, whose domain pages carry dozens of titled staff at $0.005 each and
+return a manager in another city. The person-level waterfall after it costs $0.10–$0.30 per contact; on 4,000
+businesses that is $400–$1,200, and qualifying first saves 50–80% of it.
 
 ## Web app (optional)
 
@@ -282,12 +306,16 @@ google-maps-list-builder/
   94%). Re-run that one place; it costs a fraction of a cent. In our Pune test one suburb returned 0 on the
   first pass and 70 on the second.
 - **Under 200 businesses?** Your query + place is too narrow. Widen before enriching.
+- **Website column hygiene.** 2–4% of "websites" are Facebook, Instagram or directory links (Yelp, Thumbtack,
+  Justdial). `/local-contact-finder` skips them at no cost and marks the row `social_or_directory_domain`; fix
+  the domain by hand or move the row to the call track.
 
 ## What to do next
 
 **Run [`/icp-prompt-builder`](../icp-prompt-builder/SKILL.md)** on a 50-business sample. Then
-[`/local-contact-finder`](../local-contact-finder/SKILL.md) on the filtered CSV for the published inbox and owner
-contacts, then [`/list-quality-scorecard`](../list-quality-scorecard/SKILL.md) to grade.
+[`/local-contact-finder`](../local-contact-finder/SKILL.md) on the filtered CSV: dry run first, 50 rows for
+real, then the file (`uv run scripts/local_contacts.py out/results.csv --out out/contacts.csv --cap-usd 5`).
+Then [`/list-quality-scorecard`](../list-quality-scorecard/SKILL.md) to grade the `verified` rows before upload.
 
 ## Related skills
 

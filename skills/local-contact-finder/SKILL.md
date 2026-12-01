@@ -1,6 +1,6 @@
 ---
 name: local-contact-finder
-description: "Use after a Google Maps pull (or any list of local businesses with a website but no email) to find the published inbox (info@, contact@) and, where it exists, the owner's name, email and phone, verified and ready for Smartlead. Also use when someone says 'get the emails for these businesses', 'find the owner of these shops', or asks why /email-waterfall cannot run on a Maps CSV (it needs a person's name; this skill supplies it)."
+description: "Use when a Google Maps pull (or any list of local businesses with a website but no email) needs the published inbox (info@, contact@) and, where it exists, the owner's name, email and phone, verified and ready for Smartlead. Also use when someone says 'get the emails for these businesses', 'find the owner of these shops', or asks why /email-waterfall cannot run on a Maps CSV (it needs a person's name; this skill supplies it)."
 license: MIT
 compatibility: Python 3.11+ via uv, stdlib only. Needs the treg CLI logged in (`treg login`); QuickEnrich, crawl4ai and Filtrat are billed through treg, no provider accounts.
 metadata:
