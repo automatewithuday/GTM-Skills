@@ -280,7 +280,8 @@ WHAT --area DOES (in this order, deduped on place_id, stopping when --budget wou
   3. Refine: every tile that came back full is split into four smaller tiles and searched again, once.
 
 OPTIONS
-  --query=TEXT        Business type (required)
+  --query=TEXT        Business type (required). ';'-separated synonyms run every search once per term and dedupe:
+                      --query="roofer;roofing contractor;roofing service" (cost multiplies by the number of terms)
   --area="City, CC"   Resolve a city and do the full job around it (CC = ISO-2 country)
   --country=CC        Country for --region (default us)
   --region=NAME       Sweep a whole state/province (city searches only; use with --min-pop)
@@ -334,7 +335,7 @@ function applyFilters(ps: Place[], f: Filters): Place[] {
   });
 }
 
-type Job = { label: string; tile?: { lat: number; lng: number; step: number } };
+type Job = { label: string; query: string; tile?: { lat: number; lng: number; step: number } };
 const price = (j: Job) => (j.tile ? PRICE.grid : PRICE.city);
 
 async function main() {
@@ -351,12 +352,13 @@ async function main() {
     rated: arg(args, '--rated'), hasWebsite: args.includes('--has-website'), hasPhone: args.includes('--has-phone'), category: arg(args, '--category'),
   };
   if (!query || !(area || grid || region || cities)) { console.log(USAGE); process.exit(1); }
-  const q: string = query;
+  const terms = query.split(';').map(s => s.trim()).filter(Boolean);  // category synonyms: every search runs once per term
 
   // ---- plan: city searches first (cheap, wide), then grid tiles (dense core)
   const cityJobs: Job[] = [], gridJobs: Job[] = [];
+  const addCity = (label: string) => { for (const t of terms) cityJobs.push({ label, query: t }); };
   const addGrid = (lat: number, lng: number, what: string) => {
-    for (const t of gridTiles(lat, lng, radiusKm, tileKm)) gridJobs.push({ label: `${t.lat},${t.lng}`, tile: { ...t, step: tileKm } });
+    for (const t of gridTiles(lat, lng, radiusKm, tileKm)) for (const q of terms) gridJobs.push({ label: `${t.lat},${t.lng}`, query: q, tile: { ...t, step: tileKm } });
     console.log(`Grid: ${what}, ${radiusKm} km radius, ${tileKm} km tiles (zoom ${zoomForStep(tileKm)}) -> ${gridJobs.length} tiles`);
   };
   if (area) {
@@ -364,7 +366,7 @@ async function main() {
     const res = resolveArea(name, cc); if (!res) throw new Error(`Unknown place: ${area}`);
     const places = res.places.filter(p => p.population >= minPop || p === res.centre);
     console.log(`Area: ${res.centre.city} + ${places.length - 1} places within ${res.radiusKm} km`);
-    for (const p of places) cityJobs.push({ label: placeLabel(p) });
+    for (const p of places) addCity(placeLabel(p));
     if (!noGrid) addGrid(res.centre.lat, res.centre.lng, `${res.centre.city} centre`);
   }
   if (grid) {
@@ -372,16 +374,16 @@ async function main() {
     const res = resolveArea(name, cc); if (!res) throw new Error(`Unknown place: ${grid}`);
     addGrid(res.centre.lat, res.centre.lng, `${res.centre.city} centre`);
   }
-  if (region) for (const p of byRegion(country, region, minPop)) cityJobs.push({ label: placeLabel(p) });
-  if (cities) for (const c of cities.split(';').map(s => s.trim()).filter(Boolean)) cityJobs.push({ label: c });
+  if (region) for (const p of byRegion(country, region, minPop)) addCity(placeLabel(p));
+  if (cities) for (const c of cities.split(';').map(s => s.trim()).filter(Boolean)) addCity(c);
   if (!cityJobs.length && !gridJobs.length) { console.error('No locations resolved.'); process.exit(1); }
 
   const base = cityJobs.length * PRICE.city + gridJobs.length * PRICE.grid;
   const worst = base + (noRefine ? 0 : gridJobs.length * 4 * PRICE.grid);
-  console.log(`"${query}": ${cityJobs.length} city searches + ${gridJobs.length} grid tiles` +
+  console.log(`${terms.map(t => `"${t}"`).join(' + ')}: ${cityJobs.length} city searches + ${gridJobs.length} grid tiles` +
     ` ≈ $${base.toFixed(2)} (worst case with refine $${worst.toFixed(2)}, budget $${budget.toFixed(2)})${dryRun ? ' (dry run)' : ''}`);
   if (dryRun) {
-    cityJobs.forEach((j, i) => console.log(`  city ${i + 1}. ${j.label}`));
+    cityJobs.forEach((j, i) => console.log(`  city ${i + 1}. ${j.label}${terms.length > 1 ? ` [${j.query}]` : ''}`));
     if (gridJobs.length) console.log(`  grid: ${gridJobs.length} tiles from ${gridJobs[0].label} to ${gridJobs[gridJobs.length - 1].label}`);
     return;
   }
@@ -399,11 +401,11 @@ async function main() {
     for (let i = 0; i < jobs.length; i++) {
       const j = jobs[i];
       if (client.spentUsd + price(j) > budget) { console.log(`  budget $${budget.toFixed(2)} reached after $${client.spentUsd.toFixed(4)}; ${jobs.length - i} calls skipped`); stopped = true; break; }
-      process.stdout.write(`  [${i + 1}/${jobs.length}] ${j.label} `);
+      process.stdout.write(`  [${i + 1}/${jobs.length}] ${j.label}${terms.length > 1 ? ` [${j.query}]` : ''} `);
       try {
         const rows = j.tile
-          ? await client.nearby({ query: q, lat: j.tile.lat, lng: j.tile.lng, zoom: zoomForStep(j.tile.step), limit })
-          : await client.search({ query: q, limit }, j.label);
+          ? await client.nearby({ query: j.query, lat: j.tile.lat, lng: j.tile.lng, zoom: zoomForStep(j.tile.step), limit })
+          : await client.search({ query: j.query, limit }, j.label);
         all.push(...rows);
         if (rows.length >= limit) full.push(j);
         console.log(`${rows.length}${rows.length >= limit ? ' (full)' : ''}`);
@@ -421,7 +423,7 @@ async function main() {
       const s = j.tile!.step / 2, d = s / 2, dLat = d / 111, dLng = d / (111 * Math.cos((j.tile!.lat * Math.PI) / 180));
       for (const [a, b] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
         const lat = +(j.tile!.lat + a * dLat).toFixed(5), lng = +(j.tile!.lng + b * dLng).toFixed(5);
-        sub.push({ label: `${lat},${lng}`, tile: { lat, lng, step: s } });
+        sub.push({ label: `${lat},${lng}`, query: j.query, tile: { lat, lng, step: s } });
       }
     }
     fullTiles = await runPass(`Refine (${fullTiles.length} full tiles -> ${sub.length} tiles of ${(tileKm / 2).toFixed(2)} km)`, sub);

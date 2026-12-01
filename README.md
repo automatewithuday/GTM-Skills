@@ -93,7 +93,7 @@ The full cold outbound stack, in the order you'd run it. New to cold email? Star
 | [`prospeo-full-export`](skills/prospeo-full-export/SKILL.md) | title-first lead search export (paginated, 25K+) |
 | [`prospeo-search-api`](skills/prospeo-search-api/SKILL.md) | Prospeo filter and API reference |
 | [`blitz-list-builder`](skills/blitz-list-builder/SKILL.md) | domain-first contact discovery |
-| [`google-maps-list-builder`](skills/google-maps-list-builder/SKILL.md) | scrape Google Maps for local SMB lists, any country, as a CSV or a web app (one `--area` command: city sweep + grid + refine under a budget) |
+| [`google-maps-list-builder`](skills/google-maps-list-builder/SKILL.md) | scrape Google Maps for local SMB lists, any country, as a CSV or a web app (one `--area` command: city sweep + grid + refine under a budget; `;`-separated category synonyms in one run) |
 | [`local-contact-finder`](skills/local-contact-finder/SKILL.md) | the step after a Maps pull: published inbox (info@, or the Gmail a shop put on its site) plus owner name, email and phone where a database has them, every address verified; free site fetch → crawl4ai → QuickEnrich → Filtrat via treg, hard spend cap. Measured 70% sendable on US plumbers for $0.44 per 50, 48% of sites with a verified inbox on 976 Pune dentists for $0.05 |
 | [`email-waterfall`](skills/email-waterfall/SKILL.md) | fill missing emails provider by provider (GetLeads → LeadMagic → Prospeo → FullEnrich), verify, stop at the first verified hit; never guesses patterns |
 | [`disco-like`](skills/disco-like/SKILL.md) | lookalike company discovery (seed domains or ICP text) |

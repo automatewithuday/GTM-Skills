@@ -133,6 +133,7 @@ the list; in Pune 210 of the 253 verified inboxes were Gmail addresses the clini
 **Inputs to gather** (ask only for what the request leaves out):
 
 - Business type, as someone would type it into Google Maps: "dentist", "roofing contractor", "pizza restaurant".
+  Ask for synonyms the trade uses and pass them all, `;`-separated, in one `--query`.
 - Place and country: "New York, US", "Pune, IN", "Manchester, GB". Country is ISO-2.
 - Coverage: *thorough* (default, one search per place, ≤100 rows each) or *exhaustive* (grid mode: tiles the
   city at zoom 14, 100 rows per tile; use for dense categories like restaurants, salons, cafés).
@@ -296,8 +297,13 @@ google-maps-list-builder/
   one big query. "Dentist in New York" alone is 20–100 rows; the area sweep is thousands.
 - **Dedupe by `place_id`.** Neighbouring places return the same businesses; the tools do this for you.
 - **Filter on `category`**, not on the query. Searching "restaurant" also returns bars and cafés.
-- **Narrow categories beat broad ones.** "Cosmetic dentist" finds a different, smaller set than "dentist"; run
-  both and dedupe if the ICP is specific.
+- **Run category synonyms in one command.** A roofer is listed as "roofer", "roofing contractor" or "roofing
+  service", and each term surfaces a different set. `--query="roofer;roofing contractor;roofing service"` runs
+  every place and tile once per term and dedupes on `place_id`; cost multiplies by the number of terms. Measured
+  on two Texas towns: "plumber" alone gave 179 businesses; adding "plumbing contractor" and "drain cleaning" gave
+  272, 52% more, nothing lost, for $0.0014. Write the synonym list before you pull.
+- **Narrow categories beat broad ones.** "Cosmetic dentist" finds a different, smaller set than "dentist"; put
+  both in `--query` if the ICP is specific.
 - **Saturation:** a search or tile that returns 100 rows has more. The CLI refines full tiles once by itself
   (four quarter tiles each); if tiles are still full, `--tile-km` halves them again at four times the cost.
   Shrinking the radius never helps. The web app flags full tiles; refine there by lowering the tile size.
