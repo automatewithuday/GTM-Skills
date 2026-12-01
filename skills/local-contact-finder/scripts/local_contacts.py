@@ -19,7 +19,7 @@ Usage:
 import argparse, csv, hashlib, html, json, re, subprocess, sys, threading, time, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = ROOT / ".cache" / "calls.jsonl"
@@ -119,7 +119,7 @@ def root_label(domain):
 
 def extract_emails(text, domain):
     """Emails in page text, deduped, company-domain first, generic prefixes first. Junk (images, platform noise) dropped."""
-    text = html.unescape(text or "").replace("&#64;", "@").replace("[at]", "@").replace("(at)", "@").replace(" at ", " at ")
+    text = unquote(html.unescape(text or "")).replace("&#64;", "@").replace("[at]", "@").replace("(at)", "@").replace(" at ", " at ")
     found = {}
     for m in EMAIL_RE.findall(text):
         e = m.strip(".").lower()
@@ -219,26 +219,28 @@ def process(row, opts):
         out["contact_note"] = "social_or_directory_domain"  # a Facebook page or directory listing, not the business's site
         return out
     try:
+        cands, src = [], ""
         e = stage_quickenrich_free(domain)
         if e:
-            out.update(generic_email=e, generic_email_source="quickenrich_free")
+            cands, src = [e], "quickenrich_free"
         else:
-            emails, reachable = stage_plain_fetch(domain)
-            if emails:
-                out.update(generic_email=emails[0], generic_email_source="site_fetch")
-            elif not reachable or opts.crawl_always:
-                emails = stage_crawl(domain)
-                if emails:
-                    out.update(generic_email=emails[0], generic_email_source="crawl4ai")
-                elif not reachable:
+            cands, reachable = stage_plain_fetch(domain)
+            src = "site_fetch"
+            if not cands and (not reachable or opts.crawl_always):
+                cands, src = stage_crawl(domain), "crawl4ai"
+                if not cands and not reachable:
                     out["contact_note"] = "site_unreachable"
+        for c in cands[:3]:  # verify in rank order; an invalid top address falls through to the next published one
+            st = stage_verify(c)
+            out.update(generic_email=c, generic_email_source=src, generic_email_status=st)
+            if st in ("verified", "catch_all"):
+                break
         if opts.owners == "all" or (opts.owners == "auto" and not out["generic_email"]):
             o = stage_owner(domain, opts.titles)
             if o:
                 g = lambda k: "" if (o.get(k) in (None, "N/A")) else o.get(k)
                 out.update(owner_first_name=g("first_name"), owner_last_name=g("last_name"), owner_title=g("title"),
                            owner_email=(g("email") or "").lower(), owner_phone=g("employee_phone"), owner_linkedin=g("employee_linkedin"))
-        out["generic_email_status"] = stage_verify(out["generic_email"])
         out["owner_email_status"] = stage_verify(out["owner_email"])
     except CapExceeded as ex:
         out["contact_note"] = f"cap_aborted: {ex}"
@@ -326,6 +328,7 @@ def selftest():
             'noreply@sentry.io office&#64;acme.com')
     got = extract_emails(page, "acme.com")
     assert got[:3] == ["info@acme.com", "office@acme.com", "sales@acme.com"], got
+    assert extract_emails('href="mailto:%20Vaish@Acme.com"', "acme.com") == ["vaish@acme.com"]
     assert "bob@gmail.com" in got and "noreply@sentry.io" not in got and not any(e.endswith(".png") for e in got)
     rows = [{"email": "N/A", "employee_phone": "+1555"}, {"email": "jane@acme.com", "employee_phone": "N/A"}, {"email": "x@other.com"}]
     assert owner_pick(rows, "acme.com")["email"] == "jane@acme.com"
