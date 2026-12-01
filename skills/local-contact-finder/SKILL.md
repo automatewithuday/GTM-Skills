@@ -74,6 +74,21 @@ with 8 workers. Of the owner hits, 3 were franchise managers at another location
 Franklin), which is why chains should be cut first. The same run with `--owners=auto` would have made 24 owner
 calls instead of 50 and skipped the three franchises' expensive pages.
 
+## Measured: 976 Pune dentists, 1 Dec 2026 (`--owners=auto`, default)
+
+| | Rows | Share |
+|---|---|---|
+| Rows with a usable domain | 522 | 53% (434 had no website, 20 were Facebook or directory links) |
+| Generic inbox found | 334 | 64% of usable domains (274 site fetch, 52 QuickEnrich free, 8 crawl4ai) |
+| Generic inbox verified | 253 | 48% of usable domains, 26% of all rows (40 invalid, 24 catch-all, 17 unknown) |
+| Owner named | 2 | ~0%: QuickEnrich's database is US-heavy, every Indian owner lookup missed, at no charge |
+| Site unreachable | 51 | 10% |
+
+Spend $0.05 for the whole file, 7 minutes with 16 workers. 210 of the 253 verified inboxes are Gmail addresses the
+clinic published itself, which is normal for Indian SMBs and is the address the dentist actually reads. Outside the
+US, plan on the inbox stages doing all the work and the owner stage costing nothing; a dedicated Indian people
+database would be the upgrade if named owners matter.
+
 ## Steps
 
 1. Confirm the input has `company_domain` or `website`, and that `treg` is logged in (`treg balance`).
